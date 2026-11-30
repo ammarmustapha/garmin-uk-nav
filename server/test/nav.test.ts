@@ -128,6 +128,9 @@ describe('turn data helpers', () => {
   it('shortens street names and hides TfL station-entrance notes', () => {
     expect(shortStreet('Oxford Street')).toBe('Oxford St');
     expect(shortStreet('Tottenham Court Road')).toBe('Tottenham Court Rd');
+    expect(shortStreet('7')).toBe('');
+    expect(shortStreet('12a')).toBe('');
+    expect(shortStreet('A501')).toBe('A501');
     expect(shortStreet('enter Underground Victoria: step 0 cm')).toBe('Station entrance');
     expect(makeTurn(51.5, -0.1, 'turn', 'l', 'Oxford Street', 20)).toEqual([
       51.5, -0.1, 'Turn left onto Oxford St', 20, 'turn', 'l', 'Oxford St',

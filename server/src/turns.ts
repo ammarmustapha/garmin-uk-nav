@@ -118,6 +118,8 @@ export function shortStreet(raw: string | undefined): string {
     return /underground|station|rail/i.test(s) ? 'Station entrance' : '';
   }
   if (/^exit\b/i.test(s)) return 'Station exit';
+  // A bare number or OSM way ref ("7", "12a") is not a street name: "onto 7" reads as nonsense.
+  if (/^\d+[a-z]?$/i.test(s)) return '';
   for (const [re, rep] of STREET_ABBREV) s = s.replace(re, rep);
   return s.slice(0, 24);
 }

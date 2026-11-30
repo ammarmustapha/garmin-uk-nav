@@ -25,6 +25,8 @@ export interface PlannerDeps {
   fetchImpl?: typeof fetch;
   /** Optional caller position, used to bias text lookups when neither end is a lat,lon. */
   near?: Coord | null;
+  /** Display name for a lat,lon `to` (a tapped watch suggestion), instead of "51.5, -0.1". */
+  toName?: string;
 }
 
 export interface PlanResult {
@@ -107,7 +109,8 @@ export async function planUkJourney(
   const fromCoord: Coord = [fromPlace.lat, fromPlace.lon];
   const toCoord: Coord = [toPlace.lat, toPlace.lon];
   const fromLabel = fromPlace.label === `${fromPlace.lat}, ${fromPlace.lon}` ? 'Current location' : fromPlace.label;
-  const toLabel = toPlace.label;
+  const toName = (deps.toName ?? '').trim().slice(0, 40);
+  const toLabel = toName && parseLatLon(toRaw) ? toName : toPlace.label;
 
   let candidates: PlannedRouteCandidate[] = [];
 

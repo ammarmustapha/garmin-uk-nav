@@ -23,6 +23,7 @@ import {
 } from './nav.js';
 import { geocodeUK } from './providers/geocode.js';
 import { planUkJourney } from './providers/planner.js';
+import { suggestPlacesUK } from './providers/suggest.js';
 import { getTflNearby } from './providers/tfl.js';
 import {
   buildTripTileDescriptors,
@@ -82,7 +83,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.0' });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.1' });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -128,6 +129,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       googleMapsApiKey: config.googleMapsApiKey,
       fetchImpl,
       near: parseLatLon(c.req.query('near') ?? ''),
+      toName: c.req.query('toName') ?? undefined,
     });
 
     if (!result) {
@@ -135,6 +137,17 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     }
 
     return c.json(result.plan);
+  });
+
+  // --- Search-as-you-type for the watch keyboard (Budget <= 2 KB) ---
+  app.get('/api/suggest', async (c) => {
+    const q = (c.req.query('q') ?? '').trim();
+    if (q.length < 2) return c.json({ s: [] });
+    const res = await suggestPlacesUK(q, fetchImpl, {
+      near: parseLatLon(c.req.query('near') ?? ''),
+      tflAppKey: config.tflAppKey,
+    });
+    return c.json(res);
   });
 
   // --- Full watch trip itinerary + signed tile descriptors (Budget <= 8 KB) ---
