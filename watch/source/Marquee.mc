@@ -13,6 +13,10 @@ import Toybox.WatchUi;
 // scrolled: hold START_HOLD_MS at the start, scroll at SPEED_PX_S, hold
 // END_HOLD_MS at the end, then jump back and loop.
 //
+// Overflowing text is drawn as ONE clipped copy per frame (there is no wrap-around
+// second copy), and every view clears the screen before drawing, so scrolled text
+// cannot overlap itself. Prefer drawFit(), which only scrolls when nothing fits.
+//
 // Battery: one Timer per view, created only while the view is visible AND at
 // least one text on screen overflows. Each tick only calls requestUpdate(); if
 // a frame draws no overflowing text the timer stops itself. Offsets are
@@ -58,6 +62,106 @@ class Marquee {
         var w = dc.getWidth();
         var bounds = chordBounds(dc, y, dc.getFontHeight(font));
         drawInBox(dc, slot, bounds[0], y, bounds[1] - bounds[0], font, text, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
+    }
+
+    // Static first, scroll last. Draws text centred at top y in the first font
+    // whose width fits the screen chord there; else, if maxLines >= 2, wrapped on
+    // two lines (split at the space that balances them) in the first font that
+    // fits; only if nothing fits does it scroll (marquee) in the last font.
+    // Returns the height used.
+    function drawFit(
+        dc as Graphics.Dc,
+        slot as Number,
+        y as Number,
+        fonts as Array<Graphics.FontType>,
+        text as String,
+        maxLines as Number
+    ) as Number {
+        if (text.length() == 0) {
+            return 0;
+        }
+        var w = dc.getWidth();
+        for (var i = 0; i < fonts.size(); i++) {
+            var f = fonts[i];
+            var fh = dc.getFontHeight(f);
+            if (fitsAt(dc, y, fh, f, text)) {
+                forget(slot);
+                dc.drawText(w / 2, y, f, text, Graphics.TEXT_JUSTIFY_CENTER);
+                return fh;
+            }
+        }
+        if (maxLines >= 2) {
+            for (var i = 0; i < fonts.size(); i++) {
+                var f = fonts[i];
+                var fh = dc.getFontHeight(f);
+                var step = fh - 4;
+                var parts = splitTwo(dc, y, step, fh, f, text);
+                if (parts != null) {
+                    forget(slot);
+                    dc.drawText(w / 2, y, f, parts[0], Graphics.TEXT_JUSTIFY_CENTER);
+                    dc.drawText(w / 2, y + step, f, parts[1], Graphics.TEXT_JUSTIFY_CENTER);
+                    return step + fh;
+                }
+            }
+        }
+        var last = fonts[fonts.size() - 1];
+        drawCentered(dc, slot, y, last, text);
+        return dc.getFontHeight(last);
+    }
+
+    // The first candidate text that fits on one line at y in font, or null.
+    function firstFitting(dc as Graphics.Dc, y as Number, font as Graphics.FontType, texts as Array<String>) as String? {
+        var fh = dc.getFontHeight(font);
+        for (var i = 0; i < texts.size(); i++) {
+            if (fitsAt(dc, y, fh, font, texts[i])) {
+                return texts[i];
+            }
+        }
+        return null;
+    }
+
+    // Draws the first of texts (longest wording first) that fits the chord at y
+    // in this font, static; scrolls the last one only if none fits.
+    function drawFirstFitting(dc as Graphics.Dc, slot as Number, y as Number, font as Graphics.FontType, texts as Array<String>) as Void {
+        var t = firstFitting(dc, y, font, texts);
+        if (t != null) {
+            forget(slot);
+            dc.drawText(dc.getWidth() / 2, y, font, t, Graphics.TEXT_JUSTIFY_CENTER);
+        } else if (texts.size() > 0) {
+            drawCentered(dc, slot, y, font, texts[texts.size() - 1]);
+        }
+    }
+
+    function fitsAt(dc as Graphics.Dc, y as Number, fh as Number, font as Graphics.FontType, text as String) as Boolean {
+        var b = chordBounds(dc, y, fh);
+        return dc.getTextWidthInPixels(text, font) <= b[1] - b[0];
+    }
+
+    // Two lines that each fit their chord, split at a space; the most balanced
+    // such split, or null if none fits.
+    private function splitTwo(dc as Graphics.Dc, y as Number, step as Number, fh as Number, font as Graphics.FontType, text as String) as [String, String]? {
+        var b1 = chordBounds(dc, y, fh);
+        var b2 = chordBounds(dc, y + step, fh);
+        var chars = text.toCharArray();
+        var best = null as [String, String]?;
+        var bestW = 100000;
+        for (var i = 1; i < chars.size() - 1; i++) {
+            if (chars[i] != ' ') {
+                continue;
+            }
+            var a = text.substring(0, i) as String;
+            var c = text.substring(i + 1, text.length()) as String;
+            var wa = dc.getTextWidthInPixels(a, font);
+            var wc = dc.getTextWidthInPixels(c, font);
+            if (wa <= b1[1] - b1[0] && wc <= b2[1] - b2[0]) {
+                var m = (wa > wc) ? wa : wc;
+                if (m < bestW) {
+                    bestW = m;
+                    best = [a, c];
+                }
+            }
+        }
+        return best;
     }
 
     // Draw text inside [x, x + maxW] (also limited to the screen chord at y).

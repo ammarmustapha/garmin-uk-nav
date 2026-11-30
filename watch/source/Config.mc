@@ -1,6 +1,7 @@
 import Toybox.Application;
 import Toybox.Lang;
 import Toybox.System;
+import Toybox.WatchUi;
 
 // Runtime configuration.
 //
@@ -67,6 +68,13 @@ module Config {
             // Property missing (e.g. older settings store); use defaults.
         }
         return "";
+    }
+
+    // The app's own version, e.g. "0.3.1". Monkey C has no API for it, so it is
+    // the AppVersion string resource, which release.sh keeps equal to the
+    // manifest version (check-version.sh fails the build if they differ).
+    function appVersion() as String {
+        return WatchUi.loadResource(Rez.Strings.AppVersion) as String;
     }
 
     function getScreenWidth() as Number {

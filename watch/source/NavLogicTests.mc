@@ -227,3 +227,18 @@ function testNiceName(logger as Test.Logger) as Boolean {
     Test.assertEqual(NavLogic.niceName("FLAT 2, 10 HIGH STREET"), "Flat 2, 10 High Street");
     return true;
 }
+
+(:test)
+function testMapOfflineRule(logger as Test.Logger) as Boolean {
+    // One failed nav-tile: retry in 3 s, map not offline yet.
+    Test.assert(!NavLogic.mapOffline(0));
+    Test.assert(!NavLogic.mapOffline(1));
+    Test.assertEqual(NavLogic.tileRetryMs(0), 0);
+    Test.assertEqual(NavLogic.tileRetryMs(1), 3000);
+    // Second failure in a row: "Map offline", back off to 15 s.
+    Test.assert(NavLogic.mapOffline(2));
+    Test.assert(NavLogic.mapOffline(5));
+    Test.assertEqual(NavLogic.tileRetryMs(2), 15000);
+    Test.assertEqual(NavLogic.tileRetryMs(7), 15000);
+    return true;
+}

@@ -86,7 +86,7 @@ class HomeView extends WatchUi.View {
 
     function openMainMenu() as Void {
         _menuOpened = true;
-        var menu = new WatchUi.Menu2({ :title => "UK Transit Nav" });
+        var menu = new WatchUi.Menu2({ :title => new MenuTitle("UK Transit Nav", "v" + Config.appVersion()) });
 
         if (_needsKey) {
             menu.addItem(new WatchUi.MenuItem("Set Access key", "In Connect IQ phone app", "needkey", {}));
@@ -124,7 +124,7 @@ class HomeView extends WatchUi.View {
         if (!_needsKey) {
             menu.addItem(new WatchUi.MenuItem("Nearby Departures", "Live UK/London stops", "nearby", {}));
 
-            if (WatchUi has :TextPicker) {
+            if (SearchFlow.available()) {
                 menu.addItem(new WatchUi.MenuItem("Search Place", "Postcode or station", "search", {}));
             }
         }
@@ -145,8 +145,12 @@ class HomeView extends WatchUi.View {
             return;
         }
 
+        var titleY = (h * 30) / 100;
         dc.setColor(0x0098D4, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 30) / 100, Graphics.FONT_MEDIUM, "UK Transit Nav", Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, titleY, Graphics.FONT_MEDIUM, "UK Transit Nav", Graphics.TEXT_JUSTIFY_CENTER);
+        // Small, dim version just under the title, so it is clear which build is installed.
+        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, titleY + dc.getFontHeight(Graphics.FONT_MEDIUM) - 4, Graphics.FONT_XTINY, "v" + Config.appVersion(), Graphics.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, (h * 50) / 100, Graphics.FONT_SMALL, _status, Graphics.TEXT_JUSTIFY_CENTER);
@@ -168,8 +172,7 @@ class HomeView extends WatchUi.View {
             Graphics.TEXT_JUSTIFY_CENTER
         );
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        var ver = WatchUi.loadResource(Rez.Strings.AppVersion) as String;
-        dc.drawText(w / 2, (h * 80) / 100, Graphics.FONT_XTINY, "v" + ver, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, (h * 80) / 100, Graphics.FONT_XTINY, "v" + Config.appVersion(), Graphics.TEXT_JUSTIFY_CENTER);
     }
 }
 
@@ -222,12 +225,8 @@ class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id.equals("search")) {
-            if (WatchUi has :TextPicker) {
-                // Push our own host view first; it opens the TextPicker and, once the
-                // picker has closed, moves on to the route search (see SearchView).
-                var sv = new SearchView(_gps);
-                WatchUi.pushView(sv, new SearchViewDelegate(sv), WatchUi.SLIDE_LEFT);
-            }
+            // Recents first (if any), then our keyboard or the native TextPicker.
+            SearchFlow.start(_gps);
             return;
         }
         if (id.find("queued:") == 0) {
@@ -282,5 +281,36 @@ class OfflineTripsMenuDelegate extends WatchUi.Menu2InputDelegate {
             var jv = new JourneyView(trip, _gps);
             WatchUi.pushView(jv, new JourneyDelegate(jv), WatchUi.SLIDE_LEFT);
         }
+    }
+}
+
+// Main menu title: the app name with its version small and dim underneath.
+class MenuTitle extends WatchUi.Drawable {
+    private var _title as String;
+    private var _sub as String;
+
+    function initialize(title as String, sub as String) {
+        Drawable.initialize({});
+        _title = title;
+        _sub = sub;
+    }
+
+    function draw(dc as Graphics.Dc) as Void {
+        var w = dc.getWidth();
+        var h = dc.getHeight();
+        var tf = Graphics.FONT_XTINY;
+        var sf = Graphics.FONT_SYSTEM_XTINY;
+        var th = dc.getFontHeight(tf);
+        var sh = dc.getFontHeight(sf) - 4;
+        // The title area (454x151 on Venu 3) runs on under the list, which covers
+        // its lower quarter: end the pair at about 74 % of its height.
+        var y = (h * 74) / 100 - th - sh;
+        if (y < 0) {
+            y = 0;
+        }
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, y, tf, _title, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, y + th - 4, sf, _sub, Graphics.TEXT_JUSTIFY_CENTER);
     }
 }

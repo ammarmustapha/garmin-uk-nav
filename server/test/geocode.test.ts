@@ -284,4 +284,13 @@ describe('/api/plan near-bias', () => {
     expect(res.status).toBe(200);
     expect(haversineMeters(KINGS_CROSS, journeyTo(mock.urls))).toBeLessThan(1000);
   });
+
+  it('keeps the tapped suggestion name for a lat,lon destination (toName)', async () => {
+    const mock = createGeoFetch();
+    const { app } = await setup(mock);
+    const res = await app.request('/api/plan?from=51.5152,-0.1419&to=51.53168,-0.12354&toName=Kings%20Cross%20St%20Pancras');
+    expect(res.status).toBe(200);
+    const plan = (await res.json()) as { to: string };
+    expect(plan.to).toBe('Kings Cross St Pancras');
+  });
 });

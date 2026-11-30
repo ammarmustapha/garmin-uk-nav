@@ -22,7 +22,8 @@ set -euo pipefail
 #
 # The version lives in two places, kept in step by this script:
 #   manifest.xml              <iq:application version="X.Y.Z">  (what the store compares)
-#   resources/strings/strings.xml  AppVersion                    (shown on the watch)
+#   resources/strings/strings.xml  AppVersion                    (shown on the watch: Home + menu title)
+# and the build stops (check-version.sh) if they differ.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
@@ -67,8 +68,14 @@ if [ "$new" != "$current" ]; then
 else
   echo "Version: $new (unchanged)"
 fi
-grep -q "<string id=\"AppVersion\">${new}</string>" "$STRINGS" || \
-  sed -i -E "s|(<string id=\"AppVersion\">)[^<]*(</string>)|\1${new}\2|" "$STRINGS"
+# The watch shows AppVersion on Home and in the menu title: it must match the
+# manifest, or the store build would show the wrong version. Never patch it up
+# silently: stop so the mismatch is seen.
+checked="$(./check-version.sh)" || exit 1
+if [ "$checked" != "$new" ]; then
+  echo "ERROR: expected version $new after the bump, found $checked." >&2
+  exit 1
+fi
 
 # --- build -----------------------------------------------------------------
 mkdir -p bin

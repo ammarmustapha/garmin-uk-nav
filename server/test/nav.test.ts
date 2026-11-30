@@ -128,6 +128,9 @@ describe('turn data helpers', () => {
   it('shortens street names and hides TfL station-entrance notes', () => {
     expect(shortStreet('Oxford Street')).toBe('Oxford St');
     expect(shortStreet('Tottenham Court Road')).toBe('Tottenham Court Rd');
+    expect(shortStreet('7')).toBe('');
+    expect(shortStreet('12a')).toBe('');
+    expect(shortStreet('A501')).toBe('A501');
     expect(shortStreet('enter Underground Victoria: step 0 cm')).toBe('Station entrance');
     expect(makeTurn(51.5, -0.1, 'turn', 'l', 'Oxford Street', 20)).toEqual([
       51.5, -0.1, 'Turn left onto Oxford St', 20, 'turn', 'l', 'Oxford St',
@@ -160,17 +163,28 @@ describe('turn data helpers', () => {
     expect(decodeDeltaPoly(enc)).toEqual(pts);
   });
 
-  it('grades OSM colours: streets light, land black, buildings dim', () => {
-    const px = Buffer.from([255, 255, 255, 242, 239, 233, 217, 208, 201, 252, 214, 164]);
+  it('grades OSM colours: streets light, land dark, buildings dim', () => {
+    const px = Buffer.from([
+      255, 255, 255, // street
+      242, 239, 233, // land
+      217, 208, 201, // building
+      252, 214, 164, // major road
+      221, 221, 232, // pedestrian street (North End, Croydon)
+      237, 236, 236, // living street / service road
+    ]);
     const out = gradeOsmPixels(px);
     const street = out[0]!;
     const land = out[3]!;
     const building = out[6]!;
     const major = out[9]!;
-    expect(land).toBeLessThan(15);
+    expect(land).toBeLessThan(40);
     expect(building).toBeGreaterThan(land);
-    expect(street).toBeGreaterThan(building + 40);
+    // 0.3.1: streets must read at a glance on the watch.
+    expect(street).toBeGreaterThan(building + 80);
+    expect(street).toBeGreaterThan(120);
     expect(major).toBeGreaterThan(street);
+    expect(out[12]).toBe(street);
+    expect(out[15]).toBe(street);
   });
 
   it('clamps nav tile parameters and computes metres per pixel', () => {

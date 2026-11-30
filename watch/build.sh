@@ -31,6 +31,10 @@ if [ ! -f "$KEY_PATH" ]; then
   exit 1
 fi
 
+# The version shown on the watch must match the manifest.
+APP_VERSION="$("$SCRIPT_DIR/check-version.sh")" || exit 1
+echo "App version: $APP_VERSION"
+
 DEVICES=("$@")
 if [ ${#DEVICES[@]} -eq 0 ]; then
   DEVICES=("venu3")

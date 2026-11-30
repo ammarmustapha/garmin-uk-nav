@@ -131,6 +131,11 @@ export interface OverlayOptions {
   roundMask?: boolean;
   /** Navigate: draw this leg bold (walking legs solid cyan), the others thin and dim. */
   focusLeg?: number;
+  /**
+   * Lay the 72 % dark wash over the base map (default true, for the light overview
+   * tiles). Navigate grades its base itself, and the wash made it too dim to read.
+   */
+  dimBase?: boolean;
 }
 
 export function buildRouteOverlaySvg(
@@ -146,7 +151,7 @@ export function buildRouteOverlaySvg(
   ];
 
   // Deepen the monochrome base map into crisp AMOLED obsidian dark behind route lines
-  if (!drawFallbackGrid && shouldDarkTransformBase()) {
+  if (!drawFallbackGrid && shouldDarkTransformBase() && opts.dimBase !== false) {
     parts.push(`<rect x="0" y="0" width="${w}" height="${h}" fill="#05080F" fill-opacity="0.72"/>`);
   }
 

@@ -240,6 +240,10 @@ export function gradeOsmPixels(rgb: Buffer): Buffer {
       o = NAV_MAJOR; // primary / secondary / trunk (orange, yellow, pink)
     } else if (r >= 235 && g >= 110 && g <= 165 && b >= 90 && b <= 150) {
       o = NAV_STREET; // footways and paths (salmon)
+    } else if (mn >= 212 && b >= 228 && b - r >= 8 && b - g >= 8) {
+      o = NAV_STREET; // pedestrian streets and squares (lilac grey #DDDDE8), e.g. Croydon's North End
+    } else if (mn >= 232 && mx - mn <= 4) {
+      o = NAV_STREET; // living streets / service roads (#EDEDED family); land (#F2EFE9) is warmer
     } else if (mx - mn <= 20 && mx >= 196 && mx <= 226) {
       o = NAV_BUILDING; // buildings (#D9D0C9 family)
     } else {
@@ -252,10 +256,14 @@ export function gradeOsmPixels(rgb: Buffer): Buffer {
   return out;
 }
 
-const NAV_GROUND: [number, number, number] = [6, 8, 12];
-const NAV_BUILDING: [number, number, number] = [24, 29, 38];
-const NAV_STREET: [number, number, number] = [86, 100, 122];
-const NAV_MAJOR: [number, number, number] = [128, 140, 160];
+// 0.3.1: lifted from near-black so the map reads at a glance on the watch and
+// visibly fills the circle (areas without streets used to look like empty margins).
+const NAV_GROUND: [number, number, number] = [20, 26, 36];
+const NAV_BUILDING: [number, number, number] = [44, 53, 68];
+const NAV_STREET: [number, number, number] = [150, 163, 186];
+const NAV_MAJOR: [number, number, number] = [200, 208, 222];
+/** Streets are thickened by this many pixels on each side (max filter) after grading. */
+const NAV_STREET_GROW = 1;
 
 export async function renderNavTile(
   p: NavTileParams,
@@ -325,6 +333,7 @@ export async function renderNavTile(
       raw: { width: raw.info.width, height: raw.info.height, channels: 3 },
     })
       .median(3) // drops label glyphs and speckle, keeps street edges
+      .dilate(NAV_STREET_GROW) // lighter classes win: streets get thicker
       .png({ palette: true, colours: 4, dither: 0 })
       .toBuffer();
   } else {
@@ -338,6 +347,7 @@ export async function renderNavTile(
   const overlay = buildRouteOverlaySvg(stored, bbox, S, S, anyMissing, {
     roundMask: false,
     focusLeg: p.leg,
+    dimBase: false,
   });
 
   const maskSvg = (() => {

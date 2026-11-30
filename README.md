@@ -4,6 +4,10 @@ A watch-first **Citymapper-style UK transit & offline visual navigation app** fo
 
 ## Features
 - **Start directly on your watch:** Saved Places (Home, Work, favourites), Nearby UK/London live departures, on-watch Search (`TextPicker`), or pick up a trip queued from your phone.
+- **Search keyboard (0.3.1):** On round touch watches (≥ 360 px, e.g. Venu 3) *Search Place* opens your 5 most recent places first, then a QWERTY keyboard shaped to the round screen (`123` page for postcodes and numbers, keys ≥ 38 px, a short buzz per key). After 2 letters it shows up to 3 suggestions (stations, postcodes, places near you, from `/api/suggest`, 400 ms after you stop typing); tap one to plan. Button-only and smaller watches keep the native `TextPicker`.
+- **Version on Home (0.3.1):** the app version (e.g. `v0.3.1`) is shown small under the title, so you can tell which build is on the watch.
+- **Map offline fallback (0.3.1):** if the Navigate map image fails twice, the route line and your arrow keep being drawn natively with a small "Map offline" chip; the map retries in the background. Before the first GPS fix the map shows the streets around the start of the walk instead of a black screen.
+- **No clipped text (0.3.1):** lines on the round screen are drawn in the largest font that fits the circle at their height, shortened or wrapped onto two lines; they only scroll if nothing else fits.
 - **Citymapper-style Journey View:** Official UK transit line colour badges, live countdowns, direction/platform, stop counts, alighting stop, and walking turns.
 - **Navigate (turn-by-turn, 0.3.0):** Press **Start** on the journey screen. A banner shows the next turn arrow, the live distance and the street; the map below follows you heading-up; the bottom strip shows arrival time, time and distance left (tap for a next-turn preview). Alerts (vibrate, tone, backlight) fire at about 100 m, 25 m and at the turn. On the train it counts down stops by GPS (timetable underground) and buzzes one stop before you get off, then carries on into the next walk. More than ~40 m off the route for ~10 s reroutes from where you are. Continuous GPS runs only while Navigate is open.
 - **Overview map pages:** Dark-mode map tiles pre-rendered with coloured route polylines and overlaid natively with your live GPS blue dot, heading tick, distance-to-next-turn pill, and vibration alerts (`100m` / `25m`).
@@ -139,6 +143,8 @@ UKNAV_VERIFY_TOKEN="the-key" ./release.sh --no-bump
 | Navigate: skip to next / previous leg | Swipe up/down | Up / Down buttons |
 | Trip Actions (Overview map, Save Offline, Refresh) | Long-press / Menu | Hold Up (Menu) |
 | Back | Bottom button / Swipe right | Back (bottom-right) |
+| Search keyboard: delete all | Hold ⌫ | (TextPicker) |
+| Search keyboard: plan | Tap **Go** or a suggestion | (TextPicker) |
 
 ---
 

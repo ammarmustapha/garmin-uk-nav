@@ -261,7 +261,7 @@ describe('Garmin UK Nav API & PWA', () => {
     expect(await health.json()).toEqual({
       ok: true,
       service: 'garmin-uk-nav',
-      version: '0.3.0',
+      version: '0.3.1',
     });
 
     const pwa = await app.request('/');
@@ -469,5 +469,14 @@ describe('Garmin UK Nav API & PWA', () => {
     expect((await upstash.listFavourites()).length).toBe(1);
     expect(await upstash.deleteFavourite(added.id)).toBe(true);
     expect((await upstash.listFavourites()).length).toBe(0);
+  });
+});
+
+describe('request log', () => {
+  it('logs path, status, size and time but never the query string', async () => {
+    const { requestLogLine } = await import('../src/app.js');
+    const line = requestLogLine('GET', '/api/nav-tile', 200, 8106, 142.4, 'Garmin Connect Mobile\n');
+    expect(line).toBe('[req] GET /api/nav-tile 200 8106B 142ms ua="Garmin Connect Mobile?"');
+    expect(requestLogLine('GET', '/api/home', 401, null, 1, null)).toContain('401 - 1ms ua="-"');
   });
 });
