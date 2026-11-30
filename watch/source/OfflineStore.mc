@@ -51,7 +51,8 @@ module OfflineStore {
             "mins" => trip["mins"],
             "eta" => trip["eta"],
             "dep" => trip["dep"],
-            "disr" => trip["disr"]
+            "disr" => trip["disr"],
+            "nt" => trip["nt"]
         };
 
         var tileIds = [] as Array<String>;
@@ -127,6 +128,7 @@ module OfflineStore {
             "eta" => m["eta"],
             "dep" => m["dep"],
             "disr" => m["disr"],
+            "nt" => m["nt"],
             "legs" => (legs instanceof Array) ? legs : [],
             "poly" => (poly instanceof Array) ? poly : [],
             "tiles" => (tiles instanceof Array) ? tiles : [],

@@ -20,7 +20,8 @@ export interface Store {
   close(): void;
 }
 
-const DEFAULT_TRIP_TTL_SECONDS = 30 * 60; // 30 minutes per API_CONTRACT.md
+// 3 hours: long enough to navigate a planned trip end to end (nav tiles and reroutes read it).
+const DEFAULT_TRIP_TTL_SECONDS = 3 * 60 * 60;
 
 function makeFavourite(input: { id?: string; n: string; q: string; lat: number; lon: number }): Favourite {
   const slug = input.n

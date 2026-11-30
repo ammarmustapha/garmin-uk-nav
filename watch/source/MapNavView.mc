@@ -1,6 +1,8 @@
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Math;
+import Toybox.System;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 class MapNavView extends WatchUi.View {
@@ -13,6 +15,9 @@ class MapNavView extends WatchUi.View {
     private var _bitmap as Graphics.BitmapReference or WatchUi.BitmapResource or Null = null;
     private var _status as String = "";
     private var _mq as Marquee = new Marquee();
+    private var _retries as Number = 0;
+    private var _retryTimer as Timer.Timer? = null;
+    private var _visible as Boolean = false;
 
     function initialize(tripData as Dictionary, gpsTracker as GpsTracker, initialLeg as Number) {
         View.initialize();
@@ -32,12 +37,18 @@ class MapNavView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        _visible = true;
         _mq.start();
+        _gps.hold();
+        _retries = 0;
         loadActiveTile();
     }
 
     function onHide() as Void {
+        _visible = false;
         _mq.stop();
+        _gps.release();
+        cancelRetry();
         // Release active bitmap to keep RAM free
         _bitmap = null;
     }
@@ -45,6 +56,7 @@ class MapNavView extends WatchUi.View {
     function nextTile() as Void {
         if (_tiles.size() > 1) {
             _tileIdx = (_tileIdx + 1) % _tiles.size();
+            _retries = 0;
             loadActiveTile();
         }
     }
@@ -52,6 +64,7 @@ class MapNavView extends WatchUi.View {
     function prevTile() as Void {
         if (_tiles.size() > 1) {
             _tileIdx = (_tileIdx - 1 + _tiles.size()) % _tiles.size();
+            _retries = 0;
             loadActiveTile();
         }
     }
@@ -61,6 +74,7 @@ class MapNavView extends WatchUi.View {
     }
 
     private function loadActiveTile() as Void {
+        cancelRetry();
         _bitmap = null;
         if (_tiles.size() == 0) {
             _status = "Vector mode";
@@ -95,14 +109,42 @@ class MapNavView extends WatchUi.View {
     }
 
     function onTileLoaded(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+        if (!_visible) {
+            return;
+        }
         if (code == 200 && data != null) {
             _bitmap = data;
             _status = "";
         } else {
             _bitmap = null;
-            _status = "Vector (" + ApiClient.describeError(code) + ")";
+            // A failed map used to stay blank (route on black) with the error
+            // hidden under the distance pill: retry twice, then say why.
+            if (_retries < 2) {
+                _retries += 1;
+                _status = "Map failed · retrying";
+                var t = new Timer.Timer();
+                t.start(method(:onRetry), 3000 * _retries, false);
+                _retryTimer = t;
+            } else {
+                _status = "No map (" + ApiClient.describeError(code) + ")";
+            }
         }
         WatchUi.requestUpdate();
+    }
+
+    function onRetry() as Void {
+        _retryTimer = null;
+        if (_visible) {
+            loadActiveTile();
+        }
+    }
+
+    private function cancelRetry() as Void {
+        var t = _retryTimer;
+        if (t != null) {
+            t.stop();
+        }
+        _retryTimer = null;
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
@@ -121,7 +163,8 @@ class MapNavView extends WatchUi.View {
         }
 
         // Overlay live GPS dot + heading cone
-        if (_gps.hasFix && bbox != null && GeoMath.isInsideBbox(_gps.lat, _gps.lon, bbox)) {
+        var goodFix = _gps.hasGoodFix(System.getTimer());
+        if (goodFix && bbox != null && GeoMath.isInsideBbox(_gps.lat, _gps.lon, bbox)) {
             var pt = GeoMath.projectToTile(_gps.lat, _gps.lon, bbox, w, h);
             var px = pt[0];
             var py = pt[1];
@@ -140,14 +183,15 @@ class MapNavView extends WatchUi.View {
             dc.fillCircle(px, py, 5);
         }
 
-        // Top distance / status pill
-        var topText = _status;
+        // Top: distance to the next turn, only from a fresh usable fix
         var distNext = _gps.getDistanceToTarget();
-        if (distNext != null) {
-            topText = "Next: " + GeoMath.formatDist(distNext);
-        }
+        var topText = (distNext != null) ? ("Next: " + GeoMath.formatDist(distNext)) : (goodFix ? "" : "Waiting for GPS");
         if (topText.length() > 0) {
-            drawOverlayPill(dc, 1, w / 2, (h * 11) / 100, topText, Graphics.COLOR_WHITE);
+            drawOverlayPill(dc, 1, w / 2, (h * 11) / 100, topText, goodFix ? Graphics.COLOR_WHITE : 0xF59E0B);
+        }
+        // Map status (loading / failed) gets its own pill so it is never hidden
+        if (_status.length() > 0 && _bitmap == null) {
+            drawOverlayPill(dc, 3, w / 2, (h * 21) / 100, _status, 0xCBD5E1);
         }
 
         // Bottom tile indicator pill

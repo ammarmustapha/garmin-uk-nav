@@ -1,5 +1,6 @@
 import { getLineColor, mapTflMode } from '../colors.js';
 import { douglasPeucker, round5 } from '../geo.js';
+import { collapseStraight, makeTurn, tflMod, withArrival } from '../turns.js';
 import type {
   Coord,
   Departure,
@@ -213,6 +214,8 @@ interface TflJourneyResponse {
           latitude?: number;
           longitude?: number;
           distance?: number;
+          turnDirection?: string;
+          streetName?: string;
         }>;
       };
       routeOptions?: Array<{
@@ -222,10 +225,19 @@ interface TflJourneyResponse {
       }>;
       path?: {
         lineString?: string;
-        stopPoints?: Array<{ name?: string }>;
+        stopPoints?: Array<{ name?: string; id?: string }>;
       };
     }>;
   }>;
+}
+
+/** "Oxford Street for 120 metres" / "on to Regent Street, continue for 42 metres" -> street */
+export function streetFromDescription(desc: string | undefined): string {
+  if (!desc) return '';
+  const d = desc.trim().replace(/^on to\s+/i, '');
+  const m = d.match(/^(.*?)(?:,\s*continue)?\s+for\s+\d+\s*metres?/i);
+  const street = (m ? m[1]! : '').trim();
+  return street.length > 1 ? street : '';
 }
 
 function parseTflLineString(raw: string | undefined): Coord[] {
@@ -322,32 +334,44 @@ export async function planTflJourney(
       if (typeof rl.arrivalPoint?.lat === 'number' && typeof rl.arrivalPoint?.lon === 'number') {
         fallbackPts.push([round5(rl.arrivalPoint.lat), round5(rl.arrivalPoint.lon)]);
       }
-      const poly = rawPoly.length >= 2 ? douglasPeucker(rawPoly, 15, 40) : fallbackPts;
+      const onFoot = m === 'walk' || m === 'cycle';
+      // Walking legs keep street-level detail for turn-by-turn; transit only needs the shape.
+      const poly =
+        rawPoly.length >= 2
+          ? onFoot
+            ? douglasPeucker(rawPoly, 6, 80)
+            : douglasPeucker(rawPoly, 15, 40)
+          : fallbackPts;
 
-      const stops =
-        m === 'walk' || m === 'cycle'
-          ? []
-          : (rl.path?.stopPoints ?? [])
-              .map((sp) => cleanStopName(sp.name))
-              .filter(Boolean);
+      const stopPts = onFoot
+        ? []
+        : (rl.path?.stopPoints ?? []).filter((sp) => Boolean(cleanStopName(sp.name)));
+      const stops = stopPts.map((sp) => cleanStopName(sp.name));
+      const stopIds = stopPts.map((sp) => sp.id ?? '');
 
-      const turns: WalkTurn[] =
-        m === 'walk' || m === 'cycle'
-          ? (rl.instruction?.steps ?? [])
-              .filter(
-                (st) =>
-                  typeof st.latitude === 'number' &&
-                  typeof st.longitude === 'number' &&
-                  Boolean(st.description || st.descriptionHeading),
-              )
-              .slice(0, 12)
-              .map((st) => [
-                round5(st.latitude!),
-                round5(st.longitude!),
-                `${st.descriptionHeading ? `${st.descriptionHeading} ` : ''}${st.description ?? ''}`.trim(),
-                Math.max(0, Math.round(st.distance ?? 0)),
-              ])
-          : [];
+      const turns: WalkTurn[] = onFoot
+        ? withArrival(
+            collapseStraight(
+              (rl.instruction?.steps ?? [])
+                .filter((st) => typeof st.latitude === 'number' && typeof st.longitude === 'number')
+                .map((st, idx) => {
+                  const heading = (st.descriptionHeading ?? '').toLowerCase();
+                  const mod = tflMod(st.turnDirection);
+                  const typ = idx === 0
+                    ? 'dep'
+                    : heading.includes('roundabout')
+                      ? 'rb'
+                      : mod === 's' || mod === ''
+                        ? 'cont'
+                        : 'turn';
+                  const street = st.streetName || streetFromDescription(st.description);
+                  return makeTurn(st.latitude!, st.longitude!, typ, typ === 'dep' ? '' : mod, street, st.distance ?? 0);
+                }),
+            ).slice(0, 14),
+            poly[poly.length - 1] ?? fallbackPts[fallbackPts.length - 1],
+            legTo,
+          )
+        : [];
 
       const dir =
         m === 'walk' || m === 'cycle'
@@ -378,6 +402,7 @@ export async function planTflJourney(
         end: poly[poly.length - 1] ?? fallbackPts[fallbackPts.length - 1],
         fromName: legFrom,
         toName: legTo,
+        ...(stopIds.length > 0 ? { stopIds } : {}),
       });
     }
 

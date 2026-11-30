@@ -1,6 +1,7 @@
 import { getLineColor } from '../colors.js';
 import { douglasPeucker, round5 } from '../geo.js';
 import type { Coord, PlanMode, TransitMode, WalkTurn } from '../types.js';
+import { collapseStraight, makeTurn, osrmMod, osrmType } from '../turns.js';
 import { formatHHMM, type PlannedRouteCandidate } from './tfl.js';
 
 interface OsrmResponse {
@@ -20,22 +21,74 @@ interface OsrmResponse {
           type?: string;
           modifier?: string;
           location?: [number, number];
+          exit?: number;
         };
       }>;
     }>;
   }>;
 }
 
-function formatOsrmInstruction(step: {
-  name?: string;
-  maneuver?: { type?: string; modifier?: string };
-}): string {
-  const type = step.maneuver?.type ?? 'continue';
-  const mod = step.maneuver?.modifier ? `${step.maneuver.modifier} ` : '';
-  const road = step.name ? `onto ${step.name}` : '';
-  if (type === 'depart') return `Head ${mod}${road}`.trim();
-  if (type === 'arrive') return 'Arrive at destination';
-  return `${type[0]!.toUpperCase()}${type.slice(1)} ${mod}${road}`.trim();
+/**
+ * Walking and cycling routes. The public router.project-osrm.org demo only has
+ * the car profile (it ignores "foot" in the URL and returns driving routes), so
+ * foot and bike go to the FOSSGIS OSRM servers, which run real foot/bike
+ * profiles. Override with OSRM_FOOT_URL / OSRM_BIKE_URL (base up to /route/v1/<profile>).
+ */
+export function osrmBaseUrl(mode: PlanMode): string {
+  if (mode === 'cycle') {
+    return process.env.OSRM_BIKE_URL?.trim() || 'https://routing.openstreetmap.de/routed-bike/route/v1/driving';
+  }
+  return process.env.OSRM_FOOT_URL?.trim() || 'https://routing.openstreetmap.de/routed-foot/route/v1/driving';
+}
+
+export interface OsrmPath {
+  sec: number;
+  dist: number;
+  /** Full-resolution path (rounded to 1e-5) */
+  raw: Coord[];
+  turns: WalkTurn[];
+}
+
+export async function routeOsrmPath(
+  fromCoord: Coord,
+  toCoord: Coord,
+  mode: PlanMode,
+  toLabel: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<OsrmPath | null> {
+  const url = `${osrmBaseUrl(mode)}/${round5(fromCoord[1])},${round5(fromCoord[0])};${round5(toCoord[1])},${round5(toCoord[0])}?overview=full&geometries=geojson&steps=true`;
+  const res = await fetchImpl(url, {
+    headers: { 'User-Agent': 'garmin-uk-nav/0.3.0 (https://github.com/haroutB5/garmin-uk-nav)' },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as OsrmResponse;
+  const route = data.routes?.[0];
+  if (!route) return null;
+
+  const raw: Coord[] = (route.geometry?.coordinates ?? []).map(([lon, lat]) => [round5(lat), round5(lon)]);
+  const rawTurns: WalkTurn[] = (route.legs?.[0]?.steps ?? [])
+    .filter((s) => Array.isArray(s.maneuver?.location) && s.maneuver!.location!.length >= 2)
+    .map((s) => {
+      const [lon, lat] = s.maneuver!.location!;
+      const typ = osrmType(s.maneuver?.type);
+      return makeTurn(
+        lat,
+        lon,
+        typ,
+        typ === 'arr' || typ === 'dep' ? '' : osrmMod(s.maneuver?.modifier),
+        typ === 'arr' ? toLabel : (s.name ?? ''),
+        s.distance ?? 0,
+        s.maneuver?.exit,
+      );
+    });
+  const turns = collapseStraight(rawTurns).slice(0, 14);
+  return {
+    sec: Math.max(60, Math.round(route.duration ?? 60)),
+    dist: Math.max(0, Math.round(route.distance ?? 0)),
+    raw,
+    turns,
+  };
 }
 
 export async function planOsrmRoute(
@@ -46,19 +99,11 @@ export async function planOsrmRoute(
   mode: PlanMode,
   fetchImpl: typeof fetch = fetch,
 ): Promise<PlannedRouteCandidate[]> {
-  const profile = mode === 'cycle' ? 'bike' : 'foot';
-  const url = `https://router.project-osrm.org/route/v1/${profile}/${round5(fromCoord[1])},${round5(fromCoord[0])};${round5(toCoord[1])},${round5(toCoord[0])}?overview=full&geometries=geojson&steps=true`;
+  const path = await routeOsrmPath(fromCoord, toCoord, mode, toLabel, fetchImpl);
+  if (!path) return [];
 
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) return [];
-
-  const data = (await res.json()) as OsrmResponse;
-  const route = data.routes?.[0];
-  if (!route) return [];
-
-  const sec = Math.max(60, Math.round(route.duration ?? 60));
+  const { sec, dist, turns } = path;
   const mins = Math.max(1, Math.round(sec / 60));
-  const dist = Math.max(0, Math.round(route.distance ?? 0));
   const now = new Date();
   const eta = new Date(now.getTime() + sec * 1000);
 
@@ -66,24 +111,7 @@ export async function planOsrmRoute(
   const ln = m === 'cycle' ? 'Cycle' : 'Walk';
   const c = getLineColor(ln, m);
 
-  const rawCoords: Coord[] = (route.geometry?.coordinates ?? []).map(([lon, lat]) => [
-    round5(lat),
-    round5(lon),
-  ]);
-  const poly = rawCoords.length >= 2 ? douglasPeucker(rawCoords, 15, 48) : [fromCoord, toCoord];
-
-  const turns: WalkTurn[] = (route.legs?.[0]?.steps ?? [])
-    .filter((s) => Array.isArray(s.maneuver?.location) && s.maneuver!.location!.length >= 2)
-    .slice(0, 12)
-    .map((s) => {
-      const [lon, lat] = s.maneuver!.location!;
-      return [
-        round5(lat),
-        round5(lon),
-        formatOsrmInstruction(s),
-        Math.max(0, Math.round(s.distance ?? 0)),
-      ];
-    });
+  const poly = path.raw.length >= 2 ? douglasPeucker(path.raw, 6, 80) : [fromCoord, toCoord];
 
   return [
     {

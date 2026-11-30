@@ -1,3 +1,4 @@
+import { decodeDeltaPoly, encodeDeltaPoly } from './turns.js';
 import type {
   HomeResponse,
   NearbyResponse,
@@ -11,6 +12,8 @@ export const BYTE_BUDGETS = {
   nearby: 6 * 1024, // 6 KB
   trip: 8 * 1024, // 8 KB
   mapTile: 35 * 1024, // 35 KB
+  navTile: 25 * 1024, // 25 KB (heading-up Navigate map)
+  reroute: 3 * 1024, // 3 KB
 } as const;
 
 export function jsonByteLength(data: unknown): number {
@@ -82,6 +85,15 @@ export function enforcePlanBudget(res: PlanResponse): PlanResponse {
   return out;
 }
 
+function thinEveryOther<T>(pts: T[]): T[] {
+  if (pts.length <= 2) return pts;
+  const next: T[] = [];
+  for (let i = 0; i < pts.length; i += 2) next.push(pts[i]!);
+  const last = pts[pts.length - 1]!;
+  if (next[next.length - 1] !== last) next.push(last);
+  return next;
+}
+
 export function enforceTripBudget(res: TripResponse): TripResponse {
   const out: TripResponse = {
     ...res,
@@ -96,7 +108,13 @@ export function enforceTripBudget(res: TripResponse): TripResponse {
       dir: trunc(l.dir, 36),
       plat: trunc(l.plat, 16),
       stops: l.stops.map((s) => trunc(s, 26)),
-      turns: l.turns.map(([lat, lon, inst, dist]) => [lat, lon, trunc(inst, 34), dist]),
+      turns: l.turns.map((t) =>
+        t.length > 4
+          ? [t[0], t[1], trunc(t[2], 34), t[3], t[4], t[5], trunc(t[6] ?? '', 24)]
+          : [t[0], t[1], trunc(t[2], 34), t[3]],
+      ),
+      ...(l.p ? { p: [...l.p] } : {}),
+      ...(l.sp ? { sp: [...l.sp] } : {}),
     })),
     poly: [...res.poly],
     tiles: res.tiles.slice(0, 5),
@@ -108,6 +126,38 @@ export function enforceTripBudget(res: TripResponse): TripResponse {
   for (const leg of out.legs) {
     if (leg.stops.length > 8) {
       leg.stops = [...leg.stops.slice(0, 7), leg.stops[leg.stops.length - 1]!];
+    }
+  }
+  if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
+
+  // Step 1b: Navigate uses each leg's own geometry, so thin the overview line first
+  while (jsonByteLength(out) > BYTE_BUDGETS.trip && out.poly.length > 24) {
+    out.poly = thinEveryOther(out.poly);
+  }
+  if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
+
+  // Step 1c: Transit legs only need their stops on the watch; drop their shape
+  for (const leg of out.legs) {
+    if (leg.m !== 'walk' && leg.m !== 'cycle' && leg.p) delete leg.p;
+  }
+  if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
+
+  // Step 1d: Thin walking geometry (never below 16 points per leg)
+  for (let guard = 0; guard < 4 && jsonByteLength(out) > BYTE_BUDGETS.trip; guard++) {
+    let thinned = false;
+    for (const leg of out.legs) {
+      if (!leg.p || leg.p.length <= 32) continue;
+      leg.p = encodeDeltaPoly(thinEveryOther(decodeDeltaPoly(leg.p)));
+      thinned = true;
+    }
+    if (!thinned) break;
+  }
+  if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
+
+  // Step 1e: Max 10 turns per leg (first nine + arrival)
+  for (const leg of out.legs) {
+    if (leg.turns.length > 10) {
+      leg.turns = [...leg.turns.slice(0, 9), leg.turns[leg.turns.length - 1]!];
     }
   }
   if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;

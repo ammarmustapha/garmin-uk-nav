@@ -2,15 +2,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
-import { createAuthMiddleware } from './auth.js';
+import { createAuthMiddleware, signNavTile } from './auth.js';
 import {
+  BYTE_BUDGETS,
   enforceHomeBudget,
   enforceNearbyBudget,
   enforceTripBudget,
+  jsonByteLength,
 } from './budget.js';
 import { loadConfig, type ServerConfig } from './config.js';
 import { createStore, type Store } from './db.js';
 import { parseLatLon } from './geo.js';
+import {
+  applyRerouteToStored,
+  clampNavParams,
+  computeReroute,
+  renderNavTile,
+  resolveStopCoords,
+  withNavGeometry,
+} from './nav.js';
 import { geocodeUK } from './providers/geocode.js';
 import { planUkJourney } from './providers/planner.js';
 import { getTflNearby } from './providers/tfl.js';
@@ -72,7 +82,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.1.0' });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.0' });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -148,9 +158,20 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       config.watchApiToken,
     );
 
+    // Stop coordinates let the watch count stops from GPS on the train (once per trip).
+    try {
+      if (await resolveStopCoords(stored, config.tflAppKey, fetchImpl)) {
+        await store.saveTrip(id, stored);
+      }
+    } catch {
+      // Timetable-only stop counting
+    }
+
+    const nt = signNavTile(config.watchApiToken, id);
     const payload = enforceTripBudget({
-      ...stored.trip,
+      ...withNavGeometry(stored.trip, stored),
       tiles,
+      ...(nt ? { nt } : {}),
     });
 
     return c.json(payload);
@@ -190,6 +211,66 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
         'Cache-Control': 'public, max-age=1800',
       },
     });
+  });
+
+  // --- Navigate: heading-up following map centred on the walker (Budget <= 25 KB) ---
+  // /api/nav-tile?lat&lon&hdg&z&w&h&ay[&sw&top]&trip&leg&t=<nt>
+  app.get('/api/nav-tile', async (c) => {
+    const params = clampNavParams(c.req.query());
+    if (!params) {
+      return c.json({ err: 'invalid_coords' }, 400);
+    }
+    const tripId = (c.req.query('trip') ?? '').trim();
+    // An expired trip still gets a map (the watch draws the route itself).
+    const stored = tripId ? await store.getTrip(tripId) : null;
+    const png = await renderNavTile(params, stored, { dataDir: config.dataDir, fetchImpl });
+    return new Response(new Uint8Array(png), {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/png',
+        'Content-Length': String(png.byteLength),
+        'Cache-Control': 'private, max-age=60',
+      },
+    });
+  });
+
+  // --- Navigate: off-route, new walking path to the end of the current leg (Budget <= 3 KB) ---
+  // /api/reroute?from=lat,lon&to=lat,lon[&trip=<id>&leg=<n>&mode=walk|cycle&name=<dest>]
+  app.get('/api/reroute', async (c) => {
+    const from = parseLatLon(c.req.query('from') ?? '');
+    const tripId = (c.req.query('trip') ?? '').trim();
+    const legIndex = Number.parseInt(c.req.query('leg') ?? '-1', 10);
+    const stored = tripId ? await store.getTrip(tripId) : null;
+    const storedLeg = stored && legIndex >= 0 ? stored.legGeos[legIndex] : undefined;
+    const to = parseLatLon(c.req.query('to') ?? '') ?? storedLeg?.end ?? null;
+    if (!from || !to) {
+      return c.json({ err: 'missing_params' }, 400);
+    }
+    if (storedLeg && storedLeg.m !== 'walk' && storedLeg.m !== 'cycle') {
+      return c.json({ err: 'not_a_walking_leg' }, 400);
+    }
+    const rawMode = (c.req.query('mode') ?? storedLeg?.m ?? 'walk').toLowerCase();
+    const mode: PlanMode = rawMode === 'cycle' ? 'cycle' : 'walk';
+    const name = (c.req.query('name') ?? storedLeg?.toName ?? 'Destination').slice(0, 40);
+
+    let result: Awaited<ReturnType<typeof computeReroute>> = null;
+    try {
+      result = await computeReroute(from, to, mode, name, Math.max(0, legIndex), fetchImpl);
+    } catch {
+      result = null;
+    }
+    if (!result) {
+      return c.json({ err: 'no_route' }, 502);
+    }
+
+    const { res } = result;
+    while (jsonByteLength(res) > BYTE_BUDGETS.reroute && res.turns.length > 4) {
+      res.turns.splice(res.turns.length - 2, 1);
+    }
+    if (stored && storedLeg && applyRerouteToStored(stored, legIndex, result.poly, res)) {
+      await store.saveTrip(tripId, stored);
+    }
+    return c.json(res);
   });
 
   // --- PWA Favourites CRUD ---

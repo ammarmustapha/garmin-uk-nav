@@ -206,7 +206,7 @@ function createMockUpstreamFetch(): typeof fetch {
     }
 
     // OSRM fallback
-    if (url.startsWith('https://router.project-osrm.org/route/v1/')) {
+    if (url.startsWith('https://routing.openstreetmap.de/routed-')) {
       return Response.json({
         code: 'Ok',
         routes: [
@@ -261,7 +261,7 @@ describe('Garmin UK Nav API & PWA', () => {
     expect(await health.json()).toEqual({
       ok: true,
       service: 'garmin-uk-nav',
-      version: '0.1.0',
+      version: '0.3.0',
     });
 
     const pwa = await app.request('/');

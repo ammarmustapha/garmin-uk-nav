@@ -16,6 +16,7 @@ class NearbyView extends WatchUi.View {
 
     function onShow() as Void {
         _mq.start();
+        _gps.refresh();
         refresh();
     }
 

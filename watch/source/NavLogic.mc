@@ -1,0 +1,431 @@
+import Toybox.Lang;
+import Toybox.Math;
+
+// Pure navigation logic for the Navigate view: no UI, no sensors, no timers, so
+// it can be unit tested (NavLogicTests.mc, built only with --unit-test).
+//
+// Geometry works in a local flat frame in metres (x east, y north) around the
+// first point of the leg. Over a walking leg (a few km) the error is < 0.1%.
+module NavLogic {
+    const M_PER_DEG_LAT = 111320.0f;
+
+    // --- Arrow kinds for the banner ---
+    enum {
+        ARROW_STRAIGHT = 0,
+        ARROW_LEFT = 1,
+        ARROW_RIGHT = 2,
+        ARROW_SLIGHT_LEFT = 3,
+        ARROW_SLIGHT_RIGHT = 4,
+        ARROW_SHARP_LEFT = 5,
+        ARROW_SHARP_RIGHT = 6,
+        ARROW_UTURN = 7,
+        ARROW_ROUNDABOUT = 8,
+        ARROW_ARRIVE = 9,
+        ARROW_DEPART = 10
+    }
+
+    // Thresholds
+    const PASS_M = 8.0f;          // a turn counts as passed this far beyond it
+    const OFF_ROUTE_M = 40.0f;    // further than this from the route...
+    const OFF_ROUTE_MS = 10000;   // ...for this long means off route
+    const ARRIVE_M = 18.0f;       // leg end reached
+    const TILE_MOVE_M = 55.0f;    // new map tile after moving this far
+    const TILE_TURN_DEG = 35.0f;  // ...or turning this much
+    const TILE_MIN_MS = 8000;     // ...but at most every 8 s
+
+    // Alert levels per step: 0 none, 1 at ~100 m, 2 at ~25 m, 3 at the turn
+    const ALERT_FAR_M = 100.0f;
+    const ALERT_NEAR_M = 25.0f;
+    const ALERT_NOW_M = 10.0f;
+
+    // Decode the server's delta-encoded polyline ([lat0e5, lon0e5, dLat, dLon, ...]).
+    function decodePoly(flat as Array) as Array<Array<Double>> {
+        var out = [] as Array<Array<Double>>;
+        var lat = 0;
+        var lon = 0;
+        var n = flat.size();
+        for (var i = 0; i + 1 < n; i += 2) {
+            var a = flat[i];
+            var b = flat[i + 1];
+            if (!(a instanceof Lang.Number || a instanceof Lang.Long || a instanceof Lang.Float || a instanceof Lang.Double)) {
+                break;
+            }
+            var ai = (a as Numeric).toNumber();
+            var bi = (b as Numeric).toNumber();
+            if (i == 0) {
+                lat = ai;
+                lon = bi;
+            } else {
+                lat += ai;
+                lon += bi;
+            }
+            out.add([lat.toDouble() / 100000.0d, lon.toDouble() / 100000.0d] as Array<Double>);
+        }
+        return out;
+    }
+
+    // Arrow from the server's turn type and modifier.
+    function arrowFor(typ as String?, mod as String?) as Number {
+        var t = (typ != null) ? typ : "";
+        var m = (mod != null) ? mod : "";
+        if (t.equals("arr")) { return ARROW_ARRIVE; }
+        if (t.equals("dep")) { return ARROW_DEPART; }
+        if (t.equals("rb")) { return ARROW_ROUNDABOUT; }
+        if (m.equals("l")) { return ARROW_LEFT; }
+        if (m.equals("r")) { return ARROW_RIGHT; }
+        if (m.equals("sl")) { return ARROW_SLIGHT_LEFT; }
+        if (m.equals("sr")) { return ARROW_SLIGHT_RIGHT; }
+        if (m.equals("shl")) { return ARROW_SHARP_LEFT; }
+        if (m.equals("shr")) { return ARROW_SHARP_RIGHT; }
+        if (m.equals("u")) { return ARROW_UTURN; }
+        return ARROW_STRAIGHT;
+    }
+
+    // Arm angle for the banner arrow, clockwise from straight ahead.
+    function angleForMod(mod as String?) as Number {
+        var m = (mod != null) ? mod : "";
+        if (m.equals("l")) { return -90; }
+        if (m.equals("r")) { return 90; }
+        if (m.equals("sl")) { return -45; }
+        if (m.equals("sr")) { return 45; }
+        if (m.equals("shl")) { return -135; }
+        if (m.equals("shr")) { return 135; }
+        if (m.equals("u")) { return 180; }
+        return 0;
+    }
+
+    // Banner distance: "850 m" -> rounded to 10 m above 100 m, 5 m below; "1.2 km" from 1 km.
+    function formatTurnDist(m as Float) as String {
+        if (m < 0.0f) {
+            m = 0.0f;
+        }
+        if (m >= 1000.0f) {
+            return (m / 1000.0f).format("%.1f") + " km";
+        }
+        var step = (m >= 100.0f) ? 10 : 5;
+        var r = ((m.toNumber() + step / 2) / step) * step;
+        return r.toString() + " m";
+    }
+
+    // "14:28" -> minutes since midnight, or -1.
+    function parseHHMM(s as String?) as Number {
+        if (s == null || s.length() < 4) {
+            return -1;
+        }
+        var idx = s.find(":");
+        if (idx == null) {
+            return -1;
+        }
+        var hs = s.substring(0, idx);
+        var ms = s.substring(idx + 1, s.length());
+        var h = (hs != null) ? hs.toNumber() : null;
+        var mi = (ms != null) ? ms.toNumber() : null;
+        if (h == null || mi == null) {
+            return -1;
+        }
+        return h * 60 + mi;
+    }
+
+    // Minutes from a to b on a 24 h clock, in (-720, 720].
+    function minutesBetween(a as Number, b as Number) as Number {
+        var d = b - a;
+        while (d > 720) { d -= 1440; }
+        while (d <= -720) { d += 1440; }
+        return d;
+    }
+
+    // Stops still to ride when there is no GPS: spread the ride evenly between
+    // departure and arrival. Uses seconds so the countdown moves inside a minute.
+    function stopsLeftByTimetable(nStops as Number, depMin as Number, arrMin as Number, nowSec as Number) as Number {
+        if (nStops <= 0) {
+            return 0;
+        }
+        if (depMin < 0 || arrMin < 0) {
+            return nStops;
+        }
+        var span = minutesBetween(depMin, arrMin) * 60;
+        if (span <= 0) {
+            span = 60;
+        }
+        var nowMin = nowSec / 60;
+        var elapsed = minutesBetween(depMin, nowMin) * 60 + (nowSec % 60);
+        if (elapsed <= 0) {
+            return nStops;
+        }
+        if (elapsed >= span) {
+            return 0;
+        }
+        var passed = (elapsed * nStops) / span;
+        return nStops - passed;
+    }
+
+    // Stops still to ride from GPS: `stopAlong` holds the along-chain distance of
+    // each stop (first stop is the one after boarding). A stop within `nearM`
+    // ahead counts as reached.
+    function stopsLeftByAlong(stopAlong as Array<Float>, along as Float, nearM as Float) as Number {
+        var left = 0;
+        for (var i = 0; i < stopAlong.size(); i++) {
+            if (stopAlong[i] > along + nearM) {
+                left++;
+            }
+        }
+        return left;
+    }
+
+    // Should we ask for a new following-map tile?
+    function needNewTile(hasTile as Boolean, movedM as Float, headingDeltaDeg as Float, msSinceLast as Number, inFlight as Boolean) as Boolean {
+        if (inFlight) {
+            return false;
+        }
+        if (hasTile && msSinceLast < TILE_MIN_MS) {
+            return false;
+        }
+        if (!hasTile) {
+            return msSinceLast >= TILE_MIN_MS || msSinceLast < 0;
+        }
+        return movedM >= TILE_MOVE_M || absF(headingDeltaDeg) >= TILE_TURN_DEG;
+    }
+
+    // Smallest signed difference b - a between two headings in degrees, in (-180, 180].
+    function headingDelta(a as Float, b as Float) as Float {
+        var d = b - a;
+        while (d > 180.0f) { d -= 360.0f; }
+        while (d <= -180.0f) { d += 360.0f; }
+        return d;
+    }
+
+    function absF(v as Float) as Float {
+        return (v < 0.0f) ? -v : v;
+    }
+
+    // Which alert to fire for the current step, given the distance to the turn
+    // and the level already fired for it. Returns the new level (0 = nothing new).
+    // stepLen is the length of the approach; a 100 m alert on a 60 m step is skipped.
+    function alertFor(distM as Float, firedLevel as Number, stepLen as Float) as Number {
+        if (distM <= ALERT_NOW_M && firedLevel < 3) {
+            return 3;
+        }
+        if (distM <= ALERT_NEAR_M && firedLevel < 2) {
+            return 2;
+        }
+        if (distM <= ALERT_FAR_M && firedLevel < 1 && stepLen > ALERT_FAR_M + 30.0f) {
+            return 1;
+        }
+        return 0;
+    }
+
+    // Off-route timer: returns the new "off since" timestamp (-1 when on route).
+    // The caller treats (now - offSince) >= OFF_ROUTE_MS as off route.
+    function offRouteSince(perpM as Float, accuracyM as Float, offSince as Number, nowMs as Number) as Number {
+        // Allow for a poor fix: a 30 m-accuracy fix needs a bigger margin.
+        var limit = OFF_ROUTE_M;
+        if (accuracyM > 20.0f) {
+            limit = OFF_ROUTE_M + (accuracyM - 20.0f);
+        }
+        if (perpM <= limit) {
+            return -1;
+        }
+        return (offSince < 0) ? nowMs : offSince;
+    }
+
+    function isOffRoute(offSince as Number, nowMs as Number) as Boolean {
+        return offSince >= 0 && (nowMs - offSince) >= OFF_ROUTE_MS;
+    }
+}
+
+// A leg's route in local metres, with projection of positions onto it.
+class NavPath {
+    var lat0 as Double = 0.0d;
+    var lon0 as Double = 0.0d;
+    var kx as Float = 1.0f; // metres per degree of longitude here
+    var xs as Array<Float> = [] as Array<Float>;
+    var ys as Array<Float> = [] as Array<Float>;
+    var cum as Array<Float> = [] as Array<Float>; // along-route distance at each vertex
+    var total as Float = 0.0f;
+
+    // Result of the last project(): segment index, along distance, perpendicular distance
+    var lastSeg as Number = 0;
+    var lastAlong as Float = 0.0f;
+    var lastPerp as Float = 0.0f;
+
+    function initialize(pts as Array<Array<Double>>) {
+        var n = pts.size();
+        if (n == 0) {
+            return;
+        }
+        lat0 = pts[0][0];
+        lon0 = pts[0][1];
+        kx = (NavLogic.M_PER_DEG_LAT * Math.cos(lat0 * Math.PI / 180.0d)).toFloat();
+        var acc = 0.0f;
+        for (var i = 0; i < n; i++) {
+            var xy = toXY(pts[i][0], pts[i][1]);
+            if (i > 0) {
+                var dx = xy[0] - xs[i - 1];
+                var dy = xy[1] - ys[i - 1];
+                acc += Math.sqrt(dx * dx + dy * dy).toFloat();
+            }
+            xs.add(xy[0]);
+            ys.add(xy[1]);
+            cum.add(acc);
+        }
+        total = acc;
+    }
+
+    function size() as Number {
+        return xs.size();
+    }
+
+    function toXY(lat as Double, lon as Double) as Array<Float> {
+        return [((lon - lon0) * kx).toFloat(), ((lat - lat0) * NavLogic.M_PER_DEG_LAT).toFloat()] as Array<Float>;
+    }
+
+    // Project (x, y) onto the route. Searches near `hintSeg` first (so a route that
+    // doubles back does not jump to the other side), then the whole route if that
+    // window is far off. Sets lastSeg / lastAlong / lastPerp and returns lastPerp.
+    function project(x as Float, y as Float, hintSeg as Number) as Float {
+        var nSeg = xs.size() - 1;
+        if (nSeg < 1) {
+            lastSeg = 0;
+            lastAlong = 0.0f;
+            lastPerp = (xs.size() == 1) ? dist(x, y, xs[0], ys[0]) : 0.0f;
+            return lastPerp;
+        }
+        var lo = hintSeg - 2;
+        var hi = hintSeg + 8;
+        if (lo < 0) { lo = 0; }
+        if (hi > nSeg - 1) { hi = nSeg - 1; }
+        projectRange(x, y, lo, hi);
+        if (lastPerp > NavLogic.OFF_ROUTE_M && (lo > 0 || hi < nSeg - 1)) {
+            var seg = lastSeg;
+            var along = lastAlong;
+            var perp = lastPerp;
+            projectRange(x, y, 0, nSeg - 1);
+            if (lastPerp >= perp - 1.0f) {
+                lastSeg = seg;
+                lastAlong = along;
+                lastPerp = perp;
+            }
+        }
+        return lastPerp;
+    }
+
+    private function projectRange(x as Float, y as Float, lo as Number, hi as Number) as Void {
+        var best = 1.0e9f;
+        var bestSeg = lo;
+        var bestAlong = 0.0f;
+        for (var i = lo; i <= hi; i++) {
+            var ax = xs[i];
+            var ay = ys[i];
+            var dx = xs[i + 1] - ax;
+            var dy = ys[i + 1] - ay;
+            var len2 = dx * dx + dy * dy;
+            var t = 0.0f;
+            if (len2 > 0.0001f) {
+                t = ((x - ax) * dx + (y - ay) * dy) / len2;
+                if (t < 0.0f) { t = 0.0f; }
+                if (t > 1.0f) { t = 1.0f; }
+            }
+            var px = ax + t * dx;
+            var py = ay + t * dy;
+            var d = dist(x, y, px, py);
+            if (d < best) {
+                best = d;
+                bestSeg = i;
+                bestAlong = cum[i] + t * (cum[i + 1] - cum[i]);
+            }
+        }
+        lastSeg = bestSeg;
+        lastAlong = bestAlong;
+        lastPerp = best;
+    }
+
+    // Along-route distance of a point (for placing turns and stops on the route).
+    function alongOf(lat as Double, lon as Double, hintSeg as Number) as Float {
+        var xy = toXY(lat, lon);
+        project(xy[0], xy[1], hintSeg);
+        return lastAlong;
+    }
+
+    // Direction of travel (degrees clockwise from north) on segment `seg`.
+    function bearingAt(seg as Number) as Float {
+        if (xs.size() < 2) {
+            return 0.0f;
+        }
+        if (seg > xs.size() - 2) { seg = xs.size() - 2; }
+        if (seg < 0) { seg = 0; }
+        var dx = xs[seg + 1] - xs[seg];
+        var dy = ys[seg + 1] - ys[seg];
+        var deg = (Math.atan2(dx, dy) * 180.0d / Math.PI).toFloat();
+        return (deg < 0.0f) ? deg + 360.0f : deg;
+    }
+
+    static function dist(x1 as Float, y1 as Float, x2 as Float, y2 as Float) as Float {
+        var dx = x2 - x1;
+        var dy = y2 - y1;
+        return Math.sqrt(dx * dx + dy * dy).toFloat();
+    }
+}
+
+// Turn-by-turn step tracking on one walking leg.
+class NavSteps {
+    var stepAlong as Array<Float> = [] as Array<Float>;
+    var current as Number = 0;          // index of the turn we are heading for
+    var fired as Number = 0;            // alert level already fired for `current`
+
+    // turnsXY: [[x, y], ...] in the path's frame; path: the leg's NavPath.
+    function initialize(path as NavPath, turnLatLon as Array<Array<Double>>) {
+        var hint = 0;
+        for (var i = 0; i < turnLatLon.size(); i++) {
+            var a = path.alongOf(turnLatLon[i][0], turnLatLon[i][1], hint);
+            hint = path.lastSeg;
+            // Keep the list monotonic even if a turn projects slightly backwards.
+            if (i > 0 && a < stepAlong[i - 1]) {
+                a = stepAlong[i - 1];
+            }
+            stepAlong.add(a);
+        }
+        current = (turnLatLon.size() > 1) ? 1 : 0;
+    }
+
+    function count() as Number {
+        return stepAlong.size();
+    }
+
+    // Advance from the walker's along-route distance and straight-line distances
+    // to the current and next turn. Returns true when the step changed.
+    function update(along as Float, distCur as Float, distNext as Float) as Boolean {
+        var n = stepAlong.size();
+        var changed = false;
+        while (current < n - 1) {
+            var passed = along > stepAlong[current] + NavLogic.PASS_M;
+            // Closer to the next turn than to this one, and already near or past this one.
+            var skipped = distNext >= 0.0f && distNext < distCur && along >= stepAlong[current] - 20.0f;
+            if (passed || skipped) {
+                current++;
+                fired = 0;
+                changed = true;
+                // After moving on, straight-line distances no longer apply to the new pair.
+                distNext = -1.0f;
+            } else {
+                break;
+            }
+        }
+        return changed;
+    }
+
+    function distanceToCurrent(along as Float) as Float {
+        if (stepAlong.size() == 0) {
+            return 0.0f;
+        }
+        var d = stepAlong[current] - along;
+        return (d < 0.0f) ? 0.0f : d;
+    }
+
+    // Length of the approach to the current turn (from the previous turn).
+    function approachLength() as Float {
+        if (current == 0 || stepAlong.size() == 0) {
+            return 0.0f;
+        }
+        return stepAlong[current] - stepAlong[current - 1];
+    }
+}

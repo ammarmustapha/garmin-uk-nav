@@ -25,6 +25,12 @@ export function signMapTile(
   return crypto.createHmac('sha256', token).update(payload).digest('hex').slice(0, 16);
 }
 
+/** Trip-scoped signature for /api/nav-tile (positions change every request, so sign the trip id). */
+export function signNavTile(token: string, tripId: string): string {
+  if (!token || !tripId) return '';
+  return crypto.createHmac('sha256', token).update(`nav:${tripId}`).digest('hex').slice(0, 16);
+}
+
 export function verifyMapTileSignature(
   token: string,
   sig: string | undefined,
@@ -55,6 +61,7 @@ export function hasValidApiToken(
  * Fail-closed auth middleware for `/api/*` endpoints.
  * Public exemptions: `/api/health`.
  * `/api/map-tile` accepts either valid `?t=<hmac>` OR `X-Api-Key` / `?k=<token>`.
+ * `/api/nav-tile` accepts `?trip=<id>&t=<signNavTile>` OR the key.
  */
 export function createAuthMiddleware(watchApiToken: string): MiddlewareHandler {
   return async (c, next) => {
@@ -87,6 +94,15 @@ export function createAuthMiddleware(watchApiToken: string): MiddlewareHandler {
         Number.isFinite(colors) &&
         verifyMapTileSignature(watchApiToken, sig, tripId, tileId, w, h, colors)
       ) {
+        return next();
+      }
+    }
+
+    if (path === '/api/nav-tile') {
+      const trip = c.req.query('trip') ?? '';
+      const sig = (c.req.query('t') ?? '').trim().toLowerCase();
+      const expected = signNavTile(watchApiToken, trip);
+      if (trip && sig && expected && safeEqual(sig, expected)) {
         return next();
       }
     }
