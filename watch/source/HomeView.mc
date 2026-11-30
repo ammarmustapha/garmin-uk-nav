@@ -19,6 +19,7 @@ class HomeView extends WatchUi.View {
 
     function onShow() as Void {
         _visible = true;
+        _gps.refresh();
         if (!_loaded) {
             refresh();
         }

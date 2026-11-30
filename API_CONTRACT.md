@@ -141,6 +141,34 @@ Returns the full watch-ready compact itinerary, walking waypoints, simplified ro
   - `x = (lon - minLon) / (maxLon - minLon) * w`
   - `y = (mercY(maxLat) - mercY(lat)) / (mercY(maxLat) - mercY(minLat)) * h`
 - Maximum 5 tiles per trip (`ov` overview + up to 4 zoomed segment tiles for start/walking/interchange/destination).
+- Trips are kept for **3 hours** after planning.
+
+#### Navigate fields (0.3.0)
+- **Turns** are `[lat, lon, text, distM, typ, mod, street]`. Watch 0.2.0 reads only the first four, so the payload stays backward-compatible.
+  - `typ`: `dep` | `turn` | `cont` | `rb` (roundabout) | `fork` | `merge` | `end` | `arr` (arrival point, always last on a walking leg).
+  - `mod`: `l` | `r` | `sl` | `sr` | `shl` | `shr` | `u` | `s` | `''` (picks the banner arrow).
+  - `street`: the short street name after the manoeuvre (`"Oxford St"`), at most 24 chars; `"Station entrance"` for TfL entrance steps.
+  - Straight "continue" steps are folded into the previous turn; at most 14 turns per leg (10 when the trip must shrink to fit 8 KB).
+- **`p`** (per leg): the leg geometry as a delta-encoded polyline `[lat0·1e5, lon0·1e5, dLat1, dLon1, …]` (integers, 1e-5° ≈ 1.1 m). Walking legs keep up to 70 points (5 m tolerance); transit legs up to 24.
+- **`sp`** (transit legs): the coordinates of each stop in `stops`, in the same delta encoding. It is omitted when TfL doesn't return them all; the watch then counts stops by timetable.
+- **`nt`** (trip): the 16-hex signature for `/api/nav-tile` (`HMAC(token, "nav:" + tripId)`), because image requests can't send headers.
+- Walking geometry comes from TfL Journey Planner (transit) or OSRM foot routing (`routing.openstreetmap.de/routed-foot`, override `OSRM_FOOT_URL` / `OSRM_BIKE_URL`).
+
+### `GET /api/nav-tile?lat&lon&hdg&z&w&h&ay&sw&top&trip&leg&t=<nt>` (Budget: ≤ 25 KB PNG)
+Heading-up following map for the Navigate screen. The walker sits at `(w/2, ay)` and `hdg` (degrees, 0–359) points up.
+- `z` 14–18 (default 17, ≈ 0.74 m/px in London); `w` 120–480 (454); `h` 80–480 (260); `ay` defaults to `0.75·h`.
+- `sw` / `top`: the screen width and the tile's top offset on the round screen, used to mask the corners outside the circle.
+- `leg`: highlights that leg's route (cyan for walking); other legs are drawn thin.
+- Auth: `trip` + `t=<nt>`, or `X-Api-Key`. It still renders after the trip expires (without a route).
+- Dark base: OSM tiles graded into four tones (ground, buildings, streets, major roads), then the route is drawn, the tile rotated and cropped, and quantised to ≤ 25 KB (typically 5–9 KB).
+
+### `GET /api/reroute?from=<lat,lon>&trip=<id>&leg=<n>[&to=<lat,lon>&name=<s>&mode=walk|cycle]` (Budget: ≤ 3 KB)
+New foot route from the walker's position to the end of a **walking** leg (OSRM). Requires `X-Api-Key`.
+```json
+{ "leg": 2, "mins": 4, "dist": 310, "arr": "14:13", "turns": [[51.53, -0.12, "Head along Pentonville Rd", 120, "dep", "", "Pentonville Rd"], "…"], "p": [5153080, -12380, "…"] }
+```
+- The stored trip is updated, so a later `/api/trip/:id` or nav tile shows the new route.
+- `400` for missing input or a transit leg; `502` when no route is found.
 
 ### `GET /api/map-tile?tripId=<id>&tileId=<tileId>&w=454&h=454&colors=64&t=<hmac>` (Budget: ≤ 35 KB PNG)
 - Returns `Content-Type: image/png` directly (no redirect, no extra bytes).

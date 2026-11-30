@@ -77,7 +77,24 @@ export interface PlanResponse {
   opts: PlanOption[];
 }
 
-export type WalkTurn = [lat: number, lon: number, instruction: string, distM: number];
+/** dep | turn | cont | rb (roundabout) | fork | merge | end | arr (see turns.ts) */
+export type ManeuverType = 'dep' | 'turn' | 'cont' | 'rb' | 'fork' | 'merge' | 'end' | 'arr';
+/** Arrow choice: left, right, slight, sharp, U-turn, straight, or none. */
+export type ManeuverMod = 'l' | 'r' | 'sl' | 'sr' | 'shl' | 'shr' | 'u' | 's' | '';
+
+/**
+ * `[lat, lon, text, distM, typ, mod, street]`. Older builds read only the first four.
+ * The point is where the manoeuvre happens; distM is the length of the step after it.
+ */
+export type WalkTurn = [
+  lat: number,
+  lon: number,
+  instruction: string,
+  distM: number,
+  typ?: ManeuverType,
+  mod?: ManeuverMod,
+  street?: string,
+];
 
 export interface TripLeg {
   m: TransitMode;
@@ -93,6 +110,10 @@ export interface TripLeg {
   plat: string;
   stops: string[];
   turns: WalkTurn[];
+  /** Leg geometry for Navigate, delta-encoded 1e-5 degrees (see turns.ts encodeDeltaPoly). */
+  p?: number[];
+  /** Transit legs: stop coordinates in `stops` order, delta-encoded like `p` (may be shorter if unknown). */
+  sp?: number[];
 }
 
 export interface TileDescriptor {
@@ -114,6 +135,8 @@ export interface TripResponse {
   legs: TripLeg[];
   poly: Coord[];
   tiles: TileDescriptor[];
+  /** Signature for /api/nav-tile (HMAC of the trip id) so image requests need no key header. */
+  nt?: string;
 }
 
 /** Internal rich leg polyline/marker metadata cached server-side for high-quality map tile rendering */
@@ -125,6 +148,9 @@ export interface StoredLegGeo {
   end?: Coord;
   fromName: string;
   toName: string;
+  /** TfL stop ids for transit legs (same order as TripLeg.stops), resolved to coordinates lazily. */
+  stopIds?: string[];
+  stopCoords?: Array<Coord | null>;
 }
 
 export interface StoredTileTarget {

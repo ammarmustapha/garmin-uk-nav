@@ -7,6 +7,8 @@ class JourneyView extends WatchUi.View {
     var trip as Dictionary;
     var gps as GpsTracker;
     var legIndex as Number = 0;
+    var _startTop as Number = 9999;
+    var _startBot as Number = 9999;
 
     private var _legs as Array<Dictionary> = [] as Array<Dictionary>;
     private var _statusMsg as String = "";
@@ -53,12 +55,22 @@ class JourneyView extends WatchUi.View {
         WatchUi.pushView(mv, new MapNavDelegate(mv), WatchUi.SLIDE_LEFT);
     }
 
+    function isStartHit(y as Number) as Boolean {
+        return y >= _startTop - 10 && y <= _startBot + 10;
+    }
+
+    function startNavigate() as Void {
+        var nv = new NavigateView(trip, gps, legIndex);
+        WatchUi.pushView(nv, new NavigateDelegate(nv), WatchUi.SLIDE_LEFT);
+    }
+
     function openActionsMenu() as Void {
         var menu = new WatchUi.Menu2({ :title => "Trip Actions" });
         var tid = trip["id"] as String?;
         var saved = (tid != null) && OfflineStore.hasTrip(tid);
         menu.addItem(new WatchUi.MenuItem(saved ? "Re-save Offline" : "Save for Offline", "Itinerary + map tiles", "save", {}));
-        menu.addItem(new WatchUi.MenuItem("Visual Map", "Live GPS & route", "map", {}));
+        menu.addItem(new WatchUi.MenuItem("Start", "Turn-by-turn from this leg", "nav", {}));
+        menu.addItem(new WatchUi.MenuItem("Overview", "Trip map pages", "map", {}));
         menu.addItem(new WatchUi.MenuItem("Refresh Live", "Update departures", "refresh", {}));
         if (saved) {
             menu.addItem(new WatchUi.MenuItem("Delete Offline Copy", "Free watch storage", "delete", {}));
@@ -100,11 +112,12 @@ class JourneyView extends WatchUi.View {
         }
         var leg = _legs[legIndex] as Dictionary;
         var turns = leg["turns"];
-        if (turns instanceof Array && (turns as Array).size() > 0) {
-            var first = (turns as Array)[0] as Array;
+        var ti = nextTurnIndex(leg);
+        if (ti >= 0) {
+            var first = (turns as Array)[ti] as Array;
             if (first.size() >= 2) {
                 gps.setNextWaypoint(
-                    "leg_" + legIndex.toString() + "_t0",
+                    "leg_" + legIndex.toString() + "_t" + ti.toString(),
                     (first[0] as Numeric).toDouble(),
                     (first[1] as Numeric).toDouble()
                 );
@@ -112,6 +125,16 @@ class JourneyView extends WatchUi.View {
             }
         }
         gps.setNextWaypoint("", null, null);
+    }
+
+    // The first real turn of a walking leg: turn 0 is the departure point
+    // (where the walk starts), so "Next" points at turn 1 when there is one.
+    private function nextTurnIndex(leg as Dictionary) as Number {
+        var turns = leg["turns"];
+        if (!(turns instanceof Array) || (turns as Array).size() == 0) {
+            return -1;
+        }
+        return ((turns as Array).size() > 1) ? 1 : 0;
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
@@ -193,7 +216,7 @@ class JourneyView extends WatchUi.View {
             var sArr = stops as Array;
             detail2 = sArr.size().toString() + " stops · get off " + (sArr[sArr.size() - 1] as String);
         } else if (turns instanceof Array && (turns as Array).size() > 0) {
-            var t0 = (turns as Array)[0] as Array;
+            var t0 = (turns as Array)[nextTurnIndex(leg)] as Array;
             if (t0.size() >= 4) {
                 var liveDist = gps.getDistanceToTarget();
                 var dm = (liveDist != null) ? GeoMath.formatDist(liveDist) : GeoMath.formatDist(t0[3] as Numeric);
@@ -203,14 +226,24 @@ class JourneyView extends WatchUi.View {
             detail2 = dir;
         }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 5, (h * 63) / 100, Graphics.FONT_XTINY, detail2);
+        _mq.drawCentered(dc, 5, (h * 61) / 100, Graphics.FONT_XTINY, detail2);
 
-        // Bottom status / hint bar
+        // Main action: Start (tap it or press Select)
+        var sW = (w * 46) / 100;
+        var sH = (h * 12) / 100;
+        _startTop = (h * 70) / 100;
+        _startBot = _startTop + sH;
+        dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle((w - sW) / 2, _startTop, sW, sH, sH / 2);
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, _startTop + sH / 2, Graphics.FONT_SMALL, "Start", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+
+        // Bottom status / hint
         var footer = _statusMsg.length() > 0
             ? _statusMsg
-            : (isOffline ? "Offline · Select: Map" : "Select: Map · Menu: Save");
+            : (isOffline ? "Offline · Menu: Overview" : "Menu: Overview · Save");
         dc.setColor(isOffline ? 0xF59E0B : 0x64748B, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 6, (h * 82) / 100, Graphics.FONT_XTINY, footer);
+        _mq.drawCentered(dc, 6, (h * 86) / 100, Graphics.FONT_XTINY, footer);
     }
 }
 
@@ -233,8 +266,18 @@ class JourneyDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onSelect() as Boolean {
-        _view.openMap();
+        _view.startNavigate();
         return true;
+    }
+
+    // A tap on the Start button starts navigating.
+    function onTap(evt as WatchUi.ClickEvent) as Boolean {
+        var xy = evt.getCoordinates();
+        if (_view.isStartHit(xy[1])) {
+            _view.startNavigate();
+            return true;
+        }
+        return false;
     }
 
     function onMenu() as Boolean {
@@ -257,6 +300,8 @@ class JourneyActionsDelegate extends WatchUi.Menu2InputDelegate {
         if (id.equals("save")) {
             var dl = new OfflineDownloaderView(_journey.trip);
             WatchUi.pushView(dl, new WatchUi.BehaviorDelegate(), WatchUi.SLIDE_UP);
+        } else if (id.equals("nav")) {
+            _journey.startNavigate();
         } else if (id.equals("map")) {
             _journey.openMap();
         } else if (id.equals("refresh")) {

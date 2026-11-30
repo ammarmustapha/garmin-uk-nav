@@ -5,8 +5,10 @@ A watch-first **Citymapper-style UK transit & offline visual navigation app** fo
 ## Features
 - **Start directly on your watch:** Saved Places (Home, Work, favourites), Nearby UK/London live departures, on-watch Search (`TextPicker`), or pick up a trip queued from your phone.
 - **Citymapper-style Journey View:** Official UK transit line colour badges, live countdowns, direction/platform, stop counts, alighting stop, and walking turns.
-- **Live Visual Map View:** Dark-mode map tiles pre-rendered with coloured route polylines and overlaid natively with your live GPS blue dot, heading tick, distance-to-next-turn pill, and vibration alerts (`100m` / `25m`).
+- **Navigate (turn-by-turn, 0.3.0):** Press **Start** on the journey screen. A banner shows the next turn arrow, the live distance and the street; the map below follows you heading-up; the bottom strip shows arrival time, time and distance left (tap for a next-turn preview). Alerts (vibrate, tone, backlight) fire at about 100 m, 25 m and at the turn. On the train it counts down stops by GPS (timetable underground) and buzzes one stop before you get off, then carries on into the next walk. More than ~40 m off the route for ~10 s reroutes from where you are. Continuous GPS runs only while Navigate is open.
+- **Overview map pages:** Dark-mode map tiles pre-rendered with coloured route polylines and overlaid natively with your live GPS blue dot, heading tick, distance-to-next-turn pill, and vibration alerts (`100m` / `25m`).
 - **One-Tap Offline Mode (Underground & Airplane Mode):** Downloads the full itinerary, polyline, and 3–6 route map tiles into watch flash storage (`Application.Storage`). Keeps tracking GPS above ground and lets you step through stops underground.
+- **Type on your phone instead:** Open the "Send to Watch" page on your phone, type the destination there and press Send. The trip appears at the top of the watch's home menu as **Phone: <destination>** the next time the app opens or you pick Refresh.
 - **Mobile "Send to Watch" PWA:** Dark-mode mobile web page with Android **Web Share Target** so you can share any place from Google Maps or Citymapper straight to your watch.
 - **Multi-Watch Support:** Same Monkey C codebase works on touch + 2-button watches (Venu 3) and 5-button watches (Forerunner AMOLED & MIP), adapting screen size (`260×260` through `454×454`) automatically.
 
@@ -132,8 +134,10 @@ UKNAV_VERIFY_TOKEN="the-key" ./release.sh --no-bump
 | Action | Venu 3 (Touch + 2 Buttons) | Forerunner (5 Buttons) |
 |---|---|---|
 | Scroll legs / stops / map tiles | Swipe up/down | Up / Down buttons |
-| Open Map / Select | Tap / Top button | Start (top-right) button |
-| Trip Actions (Save Offline, Refresh) | Long-press / Menu | Hold Up (Menu) |
+| Start Navigate (journey screen) | Tap **Start** / Top button | Start (top-right) button |
+| Navigate: next-turn preview | Tap | Start button |
+| Navigate: skip to next / previous leg | Swipe up/down | Up / Down buttons |
+| Trip Actions (Overview map, Save Offline, Refresh) | Long-press / Menu | Hold Up (Menu) |
 | Back | Bottom button / Swipe right | Back (bottom-right) |
 
 ---

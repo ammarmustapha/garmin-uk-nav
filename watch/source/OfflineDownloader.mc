@@ -10,6 +10,8 @@ class OfflineDownloaderView extends WatchUi.View {
     private var _done as Boolean = false;
     private var _status as String = "Saving itinerary...";
     private var _started as Boolean = false;
+    private var _tries as Number = 0;
+    private var _failed as Number = 0;
 
     function initialize(tripData as Dictionary) {
         View.initialize();
@@ -39,7 +41,9 @@ class OfflineDownloaderView extends WatchUi.View {
     private function downloadNextTile() as Void {
         if (_cur >= _tiles.size()) {
             _done = true;
-            _status = "Saved offline (" + _savedCount.toString() + " maps)";
+            _status = (_savedCount == _tiles.size())
+                ? "Saved offline (" + _savedCount.toString() + " maps)"
+                : "Saved " + _savedCount.toString() + "/" + _tiles.size().toString() + " maps" + (_failed > 0 ? " · " + _failed.toString() + " failed" : " · storage full");
             WatchUi.requestUpdate();
             return;
         }
@@ -56,6 +60,17 @@ class OfflineDownloaderView extends WatchUi.View {
     }
 
     function onTileDownloaded(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+        if (code != 200 || data == null) {
+            // Retry a failed map once before moving on (one missing tile used to
+            // leave that leg's page blank).
+            if (_tries < 1) {
+                _tries += 1;
+                downloadNextTile();
+                return;
+            }
+            _failed += 1;
+        }
+        _tries = 0;
         if (code == 200 && data != null) {
             var tile = _tiles[_cur] as Dictionary;
             var tripId = _trip["id"] as String;

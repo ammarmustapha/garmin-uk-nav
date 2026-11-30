@@ -62,7 +62,7 @@ function getTileUrlTemplate(): string {
     : DEFAULT_TILE_URL;
 }
 
-function shouldDarkTransformBase(): boolean {
+export function shouldDarkTransformBase(): boolean {
   const flag = process.env.MAP_TILE_DARK_TRANSFORM?.trim().toLowerCase();
   if (flag === 'false' || flag === '0') return false;
   if (flag === 'true' || flag === '1') return true;
@@ -70,14 +70,16 @@ function shouldDarkTransformBase(): boolean {
   return !process.env.MAP_TILE_URL_TEMPLATE?.trim();
 }
 
-async function fetchOrCacheBaseTile(
+export async function fetchOrCacheBaseTile(
   z: number,
   x: number,
   y: number,
   dataDir: string,
   fetchImpl: typeof fetch,
+  source?: { template: string; cacheName: string },
 ): Promise<Buffer | null> {
-  const cachePath = path.join(dataDir, 'tiles', 'osm', String(z), String(x), `${y}.png`);
+  const cacheName = source?.cacheName ?? 'osm';
+  const cachePath = path.join(dataDir, 'tiles', cacheName, String(z), String(x), `${y}.png`);
 
   // 1. Check local disk cache
   try {
@@ -90,7 +92,8 @@ async function fetchOrCacheBaseTile(
   }
 
   // 2. Fetch from OpenStreetMap (or custom configured raster tile server)
-  const url = getTileUrlTemplate()
+  const url = (source?.template ?? getTileUrlTemplate())
+    .replace('{s}', 'abcd'[(x + y) % 4]!)
     .replace('{z}', String(z))
     .replace('{x}', String(x))
     .replace('{y}', String(y));
@@ -120,12 +123,23 @@ async function fetchOrCacheBaseTile(
   }
 }
 
-function buildRouteOverlaySvg(
-  stored: StoredTrip,
+/** Active walking leg colour in Navigate (bright cyan reads well on the dark base map). */
+export const NAV_WALK_COLOR = '22D3EE';
+
+export interface OverlayOptions {
+  /** Black out the corners outside a round screen (only for full-screen square tiles). Default true. */
+  roundMask?: boolean;
+  /** Navigate: draw this leg bold (walking legs solid cyan), the others thin and dim. */
+  focusLeg?: number;
+}
+
+export function buildRouteOverlaySvg(
+  stored: StoredTrip | null,
   bbox: BBox,
   w: number,
   h: number,
   drawFallbackGrid: boolean,
+  opts: OverlayOptions = {},
 ): Buffer {
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`,
@@ -152,8 +166,21 @@ function buildRouteOverlaySvg(
   const transitWidth = (4.2 * scale).toFixed(1);
   const walkWidth = (3.2 * scale).toFixed(1);
 
-  // Draw route polylines per leg
-  for (const lg of stored.legGeos) {
+  if (!stored) {
+    parts.push('</svg>');
+    return Buffer.from(parts.join(''), 'utf8');
+  }
+
+  const focus = opts.focusLeg;
+  const hasFocus = typeof focus === 'number' && focus >= 0 && focus < stored.legGeos.length;
+  // Draw route polylines per leg (the focused leg last, on top)
+  const order = stored.legGeos.map((_, i) => i);
+  if (hasFocus) {
+    order.splice(order.indexOf(focus), 1);
+    order.push(focus);
+  }
+  for (const li of order) {
+    const lg = stored.legGeos[li]!;
     if (lg.poly.length < 2) continue;
     const ptsStr = lg.poly
       .map(([lat, lon]) => {
@@ -163,16 +190,24 @@ function buildRouteOverlaySvg(
       .join(' ');
 
     const isWalk = lg.m === 'walk' || lg.m === 'cycle';
-    const dash = isWalk ? ` stroke-dasharray="${(6 * scale).toFixed(1)} ${(5 * scale).toFixed(1)}"` : '';
-    const strokeW = isWalk ? walkWidth : transitWidth;
-    const color = /^[0-9A-F]{6}$/i.test(lg.c) ? lg.c : '0098D4';
+    const isFocus = hasFocus && li === focus;
+    const dim = hasFocus && !isFocus;
+    const dash = isWalk && !isFocus ? ` stroke-dasharray="${(6 * scale).toFixed(1)} ${(5 * scale).toFixed(1)}"` : '';
+    let strokeW = isWalk ? walkWidth : transitWidth;
+    let color = /^[0-9A-F]{6}$/i.test(lg.c) ? lg.c : '0098D4';
+    if (isFocus) {
+      strokeW = (6.2 * scale).toFixed(1);
+      if (isWalk) color = NAV_WALK_COLOR;
+    } else if (dim) {
+      strokeW = (2.6 * scale).toFixed(1);
+    }
 
     // Dark outer casing for crisp AMOLED contrast
     parts.push(
-      `<polyline points="${ptsStr}" fill="none" stroke="#05080D" stroke-width="${casingWidth}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`,
+      `<polyline points="${ptsStr}" fill="none" stroke="#05080D" stroke-width="${isFocus ? (9.6 * scale).toFixed(1) : casingWidth}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`,
     );
     parts.push(
-      `<polyline points="${ptsStr}" fill="none" stroke="#${color}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`,
+      `<polyline points="${ptsStr}" fill="none" stroke="#${color}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"${dash}${dim ? ' stroke-opacity="0.55"' : ''}/>`,
     );
   }
 
@@ -222,7 +257,7 @@ function buildRouteOverlaySvg(
 
   // Mask invisible square corners outside the round watch bezel to pure black
   // (saves ~22% PNG bytes over Bluetooth on Venu 3 & Forerunner).
-  if (w === h) {
+  if (w === h && opts.roundMask !== false) {
     const r = (w / 2).toFixed(1);
     const d = w.toFixed(1);
     parts.push(

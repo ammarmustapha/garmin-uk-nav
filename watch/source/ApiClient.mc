@@ -1,6 +1,7 @@
 import Toybox.Communications;
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.System;
 import Toybox.WatchUi;
 
 module ApiClient {
@@ -120,6 +121,71 @@ module ApiClient {
             :dithering => Communications.IMAGE_DITHERING_NONE
         };
         Communications.makeImageRequest(url, null, opts, cb);
+    }
+
+    // Navigate: new walking path from the walker to the end of the current leg.
+    function reroute(
+        fromLat as Double,
+        fromLon as Double,
+        toLat as Double,
+        toLon as Double,
+        tripId as String?,
+        leg as Number,
+        name as String,
+        cb as Method(code as Number, data as Dictionary or String or Null) as Void
+    ) as Void {
+        var url = Config.getBaseUrl() + "/api/reroute";
+        var params = {
+            "from" => fromLat.format("%.5f") + "," + fromLon.format("%.5f"),
+            "to" => toLat.format("%.5f") + "," + toLon.format("%.5f"),
+            "leg" => leg.toString(),
+            "name" => name
+        };
+        if (tripId != null) {
+            params["trip"] = tripId;
+        }
+        Communications.makeWebRequest(
+            url,
+            params,
+            {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :headers => buildHeaders(),
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            },
+            cb
+        );
+    }
+
+    // Navigate: heading-up map PNG centred on the walker. Image requests cannot
+    // carry headers, so the trip's nav signature (or, failing that, the key) goes
+    // in the query string.
+    function fetchNavTile(
+        params as Dictionary,
+        tripId as String?,
+        navSig as String?,
+        w as Number,
+        h as Number,
+        cb as Method(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void
+    ) as Void {
+        var url = Config.getBaseUrl() + "/api/nav-tile";
+        if (tripId != null) {
+            params["trip"] = tripId;
+        }
+        if (navSig != null && navSig.length() > 0) {
+            params["t"] = navSig;
+        } else if (Config.hasApiToken()) {
+            params["k"] = Config.getApiToken();
+        }
+        var opts = {
+            :maxWidth => w,
+            :maxHeight => h,
+            :dithering => Communications.IMAGE_DITHERING_NONE
+        };
+        Communications.makeImageRequest(url, params, opts, cb);
+    }
+
+    function isPhoneConnected() as Boolean {
+        return System.getDeviceSettings().phoneConnected;
     }
 
     function describeError(code as Number) as String {

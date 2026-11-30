@@ -1,5 +1,6 @@
 import { getLineColor } from '../colors.js';
 import { decodeGooglePolyline, douglasPeucker, round5 } from '../geo.js';
+import { googleTurn } from '../turns.js';
 import type { Coord, PlanMode, StoredLegGeo, TransitMode, TripLeg, WalkTurn } from '../types.js';
 import { formatHHMM, type PlannedRouteCandidate } from './tfl.js';
 
@@ -20,7 +21,7 @@ interface GoogleRoutesResponse {
         polyline?: { encodedPolyline?: string };
         startLocation?: { latLng?: { latitude?: number; longitude?: number } };
         endLocation?: { latLng?: { latitude?: number; longitude?: number } };
-        navigationInstruction?: { instructions?: string };
+        navigationInstruction?: { instructions?: string; maneuver?: string };
         transitDetails?: {
           headsign?: string;
           stopCount?: number;
@@ -160,9 +161,10 @@ export async function planGoogleRoutes(
         const inst = st.navigationInstruction?.instructions || (m === 'cycle' ? 'Cycle' : 'Walk');
         const startLat = st.startLocation?.latLng?.latitude;
         const startLon = st.startLocation?.latLng?.longitude;
+        const gt = googleTurn(st.navigationInstruction?.maneuver);
         const turns: WalkTurn[] =
           typeof startLat === 'number' && typeof startLon === 'number'
-            ? [[round5(startLat), round5(startLon), inst, dist]]
+            ? [[round5(startLat), round5(startLon), inst, dist, gt.typ, gt.mod, '']]
             : [];
 
         // Merge consecutive walk/cycle steps into one leg for watch readability
