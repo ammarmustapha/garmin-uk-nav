@@ -1,5 +1,6 @@
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 class NearbyView extends WatchUi.View {
@@ -8,6 +9,7 @@ class NearbyView extends WatchUi.View {
     private var _stops as Array<Dictionary> = [] as Array<Dictionary>;
     private var _index as Number = 0;
     private var _mq as Marquee = new Marquee();
+    private var _gpsTimer as Timer.Timer? = null;
 
     function initialize(gps as GpsTracker) {
         View.initialize();
@@ -22,10 +24,36 @@ class NearbyView extends WatchUi.View {
 
     function onHide() as Void {
         _mq.stop();
+        stopGpsWait();
+    }
+
+    private function stopGpsWait() as Void {
+        if (_gpsTimer != null) {
+            (_gpsTimer as Timer.Timer).stop();
+            _gpsTimer = null;
+        }
+    }
+
+    function onGpsWait() as Void {
+        if (_gps.hasFix) {
+            stopGpsWait();
+            refresh();
+        }
     }
 
     function refresh() as Void {
-        _status = _gps.hasFix ? "Loading departures..." : "Using last GPS...";
+        if (!_gps.hasFix) {
+            // Never look up stops around the built-in default position.
+            _status = "Waiting for GPS...";
+            WatchUi.requestUpdate();
+            if (_gpsTimer == null) {
+                var t = new Timer.Timer();
+                t.start(method(:onGpsWait), 1000, true);
+                _gpsTimer = t;
+            }
+            return;
+        }
+        _status = "Loading departures...";
         WatchUi.requestUpdate();
         ApiClient.fetchNearby(_gps.lat, _gps.lon, method(:onNearbyResponse));
     }

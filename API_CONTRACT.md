@@ -164,6 +164,7 @@ Sources: postcodes.io autocomplete (sorted by distance from `near`), TfL station
 `/api/plan` also takes `toName=<label>` (≤ 40 chars): the name the watch shows for the destination when `to` is a coordinate from a suggestion.
 
 ### `GET /api/nav-tile?lat&lon&hdg&z&w&h&ay&sw&top&trip&leg&t=<nt>` (Budget: ≤ 25 KB PNG)
+Since 0.3.2 only a fallback: the watch asks for it when the corridor download failed, and never because the heading changed.
 Heading-up following map for the Navigate screen. The walker sits at `(w/2, ay)` and `hdg` (degrees, 0–359) points up.
 - `z` 14–18 (default 17, ≈ 0.74 m/px in London); `w` 120–480 (454); `h` 80–480 (260); `ay` defaults to `0.75·h`.
 - `sw` / `top`: the screen width and the tile's top offset on the round screen, used to mask the corners outside the circle.
@@ -173,12 +174,25 @@ Heading-up following map for the Navigate screen. The walker sits at `(w/2, ay)`
 - Before the first GPS fix the watch asks for the tile centred on the start of the walk, heading along the route.
 - Request log (0.3.1): every `/api/*` request except `/api/health` is logged as `[req] GET /api/nav-tile 200 8106B 142ms ua="…"` (no query string, so no signatures or positions). Turn it off with `REQUEST_LOG=0`.
 
+### `GET /api/nav-corridor?trip=<id>[&leg=<n>][&at=<lat,lon>][&have=<cells>]` (Budget: ≤ 14 KB per page)
+Street geometry for the Navigate map (0.3.2). The watch downloads it once at Start and draws it itself, so walking and turning on route make **no requests**. Requires `X-Api-Key`.
+```json
+{ "z": 17, "c": [[65501, 43712, "?E??_OY@cNCC…", "?C_@G…"], [65502, 43712, "…"], "…"], "nm": ["Park Ln", "Station Rd", "…"], "more": 0 }
+```
+- **Cells** are z17 slippy tiles (~190 m in London) within 150 m of the trip's walking and cycling legs (from `leg` on), nearest the start first. `at=` instead asks for the cells within 250 m of that point (the walker is near the edge of what the watch holds).
+- **`c`**: `[x, y, enc]` per cell. `enc` is ASCII (chars 63–126, the Google-polyline varint alphabet) of zig-zag integers: per line `cls n x0 y0 dx1 dy1 …`, with points in z17 world pixels relative to the cell's corner (0–256; one unit is one screen pixel at Navigate's zoom), simplified to 1.5 px. `cls`: 0 major road, 1 street, 2 path/footway/steps, 3 surface railway. Service roads, tunnels and platforms are left out.
+- **Street names** (4th entry, only on cells with named streets): the same encoding, per line `name n x0 y0 dx1 dy1 …`, where `name` indexes the page's **`nm`** table (each name once per page, already shortened: Street → St, Road → Rd, Lane → Ln…), simplified to 4 px. Only named roads, streets and paths; never railways, tunnels, platforms or numeric way refs. The watch places at most four labels from these: the next turn's street, the current street and one or two streets crossing the route ahead.
+- **`have`**: comma list of cells the watch already holds, as `base36(x).base36(y)` (max 200); they are not sent again.
+- **`more`**: 1 when the page hit 14 KB; the watch asks again with `have` updated. `miss`: cells that could not be built (street source down); the watch then falls back to the raster `/api/nav-tile`.
+- Source: OpenFreeMap vector tiles (OpenMapTiles `transportation` and `transportation_name` layers, z14), cached on disk 30 days (`${DATA_DIR}/vtiles`), built cells cached in `${DATA_DIR}/corridor`. Override with `CORRIDOR_TILEJSON_URL` or `CORRIDOR_TILE_URL_TEMPLATE`; `CORRIDOR_BUFFER_M` (150) and `CORRIDOR_EPS` (1.5) tune the size. Croydon → East Croydon (1.26 km of walking): 22 cells, 13.2 KB with 67 street names (10 KB without), about 10 KB per km.
+
 ### `GET /api/reroute?from=<lat,lon>&trip=<id>&leg=<n>[&to=<lat,lon>&name=<s>&mode=walk|cycle]` (Budget: ≤ 3 KB)
 New foot route from the walker's position to the end of a **walking** leg (OSRM). Requires `X-Api-Key`.
 ```json
 { "leg": 2, "mins": 4, "dist": 310, "arr": "14:13", "turns": [[51.53, -0.12, "Head along Pentonville Rd", 120, "dep", "", "Pentonville Rd"], "…"], "p": [5153080, -12380, "…"] }
 ```
 - The stored trip is updated, so a later `/api/trip/:id` or nav tile shows the new route.
+- `have=<cells>` (0.3.2): the answer also carries `cor`, a `/api/nav-corridor` page (≤ 10 KB) of the new route's cells the watch doesn't hold yet, so the map is right as soon as the new route shows. With `more: 1` the watch fetches the rest from `/api/nav-corridor`.
 - `400` for missing input or a transit leg; `502` when no route is found.
 
 ### `GET /api/map-tile?tripId=<id>&tileId=<tileId>&w=454&h=454&colors=64&t=<hmac>` (Budget: ≤ 35 KB PNG)

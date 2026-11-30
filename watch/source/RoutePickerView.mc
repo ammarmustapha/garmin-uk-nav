@@ -1,5 +1,6 @@
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 class RoutePickerView extends WatchUi.View {
@@ -16,6 +17,10 @@ class RoutePickerView extends WatchUi.View {
     private var _refetch as Boolean = false;
     private var _visible as Boolean = false;
     private var _mq as Marquee = new Marquee();
+    // Until the first real fix, GpsTracker holds a default (Trafalgar Square):
+    // never plan from it, wait for the fix instead.
+    private var _gpsTimer as Timer.Timer? = null;
+    private var _gpsWaitTicks as Number = 0;
 
     function initialize(gps as GpsTracker, dest as String, label as String, mode as String) {
         View.initialize();
@@ -36,6 +41,26 @@ class RoutePickerView extends WatchUi.View {
     function onHide() as Void {
         _visible = false;
         _mq.stop();
+        stopGpsWait();
+    }
+
+    private function stopGpsWait() as Void {
+        if (_gpsTimer != null) {
+            (_gpsTimer as Timer.Timer).stop();
+            _gpsTimer = null;
+        }
+    }
+
+    function onGpsWait() as Void {
+        if (_gps.hasFix) {
+            stopGpsWait();
+            fetchRoutes();
+            return;
+        }
+        _gpsWaitTicks++;
+        if (_gpsWaitTicks % 5 == 0) {
+            _gps.refresh();
+        }
     }
 
     function fetchRoutes() as Void {
@@ -47,11 +72,24 @@ class RoutePickerView extends WatchUi.View {
             WatchUi.requestUpdate();
             return;
         }
-        _busy = true;
         _refetch = false;
         _isError = false;
+        if (!_gps.hasFix) {
+            _title = "Waiting for GPS";
+            _status = "Routes start where you are";
+            WatchUi.requestUpdate();
+            if (_gpsTimer == null) {
+                _gpsWaitTicks = 0;
+                _gps.refresh();
+                var t = new Timer.Timer();
+                t.start(method(:onGpsWait), 1000, true);
+                _gpsTimer = t;
+            }
+            return;
+        }
+        _busy = true;
         _title = "Searching...";
-        _status = _gps.hasFix ? modeLabel() : (modeLabel() + " · no GPS fix yet");
+        _status = modeLabel();
         WatchUi.requestUpdate();
         var fromStr = _gps.lat.format("%.5f") + "," + _gps.lon.format("%.5f");
         ApiClient.planRoute(fromStr, _dest, _mode, _label, method(:onPlanResponse));

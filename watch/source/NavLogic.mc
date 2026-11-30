@@ -33,6 +33,10 @@ module NavLogic {
     const TILE_MOVE_M = 55.0f;    // new map tile after moving this far
     const TILE_TURN_DEG = 35.0f;  // ...or turning this much
     const TILE_MIN_MS = 8000;     // ...but at most every 8 s
+    const REROUTE_GAP_MS = 20000;  // at most one reroute per 20 s
+    const REROUTE_RETRY_MS = 15000; // no connection: retry this often (sooner when it comes back)
+    const EDGE_PX = 100;           // fetch more streets this close (z17 px ~75 m) to the corridor's edge
+    const EDGE_GAP_MS = 20000;     // ...at most every 20 s
 
     // Alert levels per step: 0 none, 1 at ~100 m, 2 at ~25 m, 3 at the turn
     const ALERT_FAR_M = 100.0f;
@@ -236,6 +240,14 @@ module NavLogic {
     }
 
     // Smallest signed difference b - a between two headings in degrees, in (-180, 180].
+    // Initial bearing (degrees clockwise from north) from point 1 to point 2.
+    function bearingDeg(lat1 as Double, lon1 as Double, lat2 as Double, lon2 as Double) as Float {
+        var dy = (lat2 - lat1) * M_PER_DEG_LAT;
+        var dx = (lon2 - lon1) * M_PER_DEG_LAT * Math.cos(lat1 * Math.PI / 180.0d);
+        var deg = (Math.atan2(dx, dy) * 180.0d / Math.PI).toFloat();
+        return (deg < 0.0f) ? deg + 360.0f : deg;
+    }
+
     function headingDelta(a as Float, b as Float) as Float {
         var d = b - a;
         while (d > 180.0f) { d -= 360.0f; }
@@ -393,6 +405,29 @@ class NavPath {
         var xy = toXY(lat, lon);
         project(xy[0], xy[1], hintSeg);
         return lastAlong;
+    }
+
+    // [lat, lon] of the point `along` metres along the route.
+    function pointAt(along as Float) as Array<Double> {
+        var n = xs.size();
+        if (n == 0) {
+            return [lat0, lon0] as Array<Double>;
+        }
+        var i = 1;
+        while (i < n - 1 && cum[i] < along) {
+            i++;
+        }
+        var x = xs[n - 1];
+        var y = ys[n - 1];
+        if (n > 1) {
+            var seg = cum[i] - cum[i - 1];
+            var t = (seg > 0.001f) ? (along - cum[i - 1]) / seg : 0.0f;
+            if (t < 0.0f) { t = 0.0f; }
+            if (t > 1.0f) { t = 1.0f; }
+            x = xs[i - 1] + t * (xs[i] - xs[i - 1]);
+            y = ys[i - 1] + t * (ys[i] - ys[i - 1]);
+        }
+        return [lat0 + (y / NavLogic.M_PER_DEG_LAT).toDouble(), lon0 + (x / kx).toDouble()] as Array<Double>;
     }
 
     // Direction of travel (degrees clockwise from north) on segment `seg`.

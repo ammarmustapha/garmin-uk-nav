@@ -11,6 +11,7 @@ import {
   jsonByteLength,
 } from './budget.js';
 import { loadConfig, type ServerConfig } from './config.js';
+import { cellsAlong, corridorCellsForTrip, corridorPage, parseCellKeys } from './corridor.js';
 import { createStore, type Store } from './db.js';
 import { parseLatLon } from './geo.js';
 import {
@@ -120,7 +121,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.1' });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.2' });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -284,6 +285,30 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     });
   });
 
+  // --- Navigate: street geometry around the walking legs (Budget <= 14 KB a page) ---
+  // /api/nav-corridor?trip=<id>[&leg=<n>][&at=lat,lon][&have=<cell keys>]
+  // The watch fetches it at Start (paging while `more` is 1) and never while
+  // walking on route. `at` (past the corridor's edge) asks for the cells around
+  // that point instead.
+  app.get('/api/nav-corridor', async (c) => {
+    const tripId = (c.req.query('trip') ?? '').trim();
+    const at = parseLatLon(c.req.query('at') ?? '');
+    const have = parseCellKeys(c.req.query('have'));
+    let want: Array<[number, number]>;
+    if (at) {
+      want = cellsAlong([at], 250);
+    } else {
+      const stored = tripId ? await store.getTrip(tripId) : null;
+      if (!stored) {
+        return c.json({ err: 'trip_not_found' }, 404);
+      }
+      const fromLeg = Math.max(0, Number.parseInt(c.req.query('leg') ?? '0', 10) || 0);
+      want = corridorCellsForTrip(stored, fromLeg);
+    }
+    const page = await corridorPage(want, have, { dataDir: config.dataDir, fetchImpl });
+    return c.json(page);
+  });
+
   // --- Navigate: off-route, new walking path to the end of the current leg (Budget <= 3 KB) ---
   // /api/reroute?from=lat,lon&to=lat,lon[&trip=<id>&leg=<n>&mode=walk|cycle&name=<dest>]
   app.get('/api/reroute', async (c) => {
@@ -319,6 +344,22 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     }
     if (stored && storedLeg && applyRerouteToStored(stored, legIndex, result.poly, res)) {
       await store.saveTrip(tripId, stored);
+    }
+    // The new route's streets ride along (only cells the watch doesn't hold), so
+    // the map is right the moment the new route shows. `more` = fetch the rest
+    // with /api/nav-corridor.
+    if (c.req.query('have') !== undefined) {
+      try {
+        const cor = await corridorPage(
+          cellsAlong(result.poly),
+          parseCellKeys(c.req.query('have')),
+          { dataDir: config.dataDir, fetchImpl },
+          BYTE_BUDGETS.rerouteCorridor,
+        );
+        return c.json({ ...res, cor });
+      } catch {
+        // route without streets: the watch keeps what it holds
+      }
     }
     return c.json(res);
   });

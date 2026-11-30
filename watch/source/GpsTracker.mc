@@ -146,6 +146,7 @@ class GpsTracker {
     }
 
     function onPosition(info as Position.Info) as Void {
+        Perf.fix();
         applyInfo(info);
         checkProximityAlerts();
         if (_onUpdateCb != null) {
