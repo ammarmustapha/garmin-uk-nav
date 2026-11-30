@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { enforcePlanBudget } from '../budget.js';
 import type { Store } from '../db.js';
-import { douglasPeucker, isGreaterLondon } from '../geo.js';
+import { douglasPeucker, isGreaterLondon, parseLatLon } from '../geo.js';
 import type {
   Coord,
   PlanMode,
@@ -23,6 +23,8 @@ export interface PlannerDeps {
   tflAppKey: string;
   googleMapsApiKey: string;
   fetchImpl?: typeof fetch;
+  /** Optional caller position, used to bias text lookups when neither end is a lat,lon. */
+  near?: Coord | null;
 }
 
 export interface PlanResult {
@@ -91,9 +93,14 @@ export async function planUkJourney(
 ): Promise<PlanResult | null> {
   const fetchImpl = deps.fetchImpl ?? fetch;
 
+  // When one end is the watch's lat/lon, resolve the other end near it
+  // ("Kings Cross" from Oxford Circus is the London station, not a hamlet in Bucks).
+  const fromLiteral = parseLatLon(fromRaw) ?? deps.near ?? null;
+  const toLiteral = parseLatLon(toRaw) ?? deps.near ?? null;
+  const geoOpts = (near: Coord | null) => ({ near, tflAppKey: deps.tflAppKey });
   const [fromPlace, toPlace] = await Promise.all([
-    geocodeUK(fromRaw, fetchImpl),
-    geocodeUK(toRaw, fetchImpl),
+    geocodeUK(fromRaw, fetchImpl, geoOpts(toLiteral)),
+    geocodeUK(toRaw, fetchImpl, geoOpts(fromLiteral)),
   ]);
   if (!fromPlace || !toPlace) return null;
 
