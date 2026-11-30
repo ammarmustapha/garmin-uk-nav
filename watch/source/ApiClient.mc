@@ -128,7 +128,7 @@ module ApiClient {
         } else if (code == -300 || code == -2) {
             return "No signal / timeout";
         } else if (code == 401 || code == 403) {
-            return "Check API token";
+            return "Access key rejected";
         } else if (code == 404) {
             return "Not found";
         } else if (code == -402 || code == -403) {

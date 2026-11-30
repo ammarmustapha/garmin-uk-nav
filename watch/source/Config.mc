@@ -2,31 +2,71 @@ import Toybox.Application;
 import Toybox.Lang;
 import Toybox.System;
 
+// Runtime configuration.
+//
+// Order of precedence for the backend URL and access key:
+//   1. App settings (Connect IQ phone app / Garmin Express): properties
+//      "baseUrl" and "apiToken" (see resources/settings.xml).
+//   2. Build-time defaults below. build.sh can bake a token in for cable
+//      (sideload) builds; store builds made by release.sh always keep it empty.
+//
+// Values are cached and re-read by Config.reload(), which the app calls on
+// start and from AppBase.onSettingsChanged().
 module Config {
     const DEFAULT_BASE_URL = "https://uknav.tailededb2.ts.net";
     const DEFAULT_API_TOKEN = "";
 
+    var _baseUrl as String? = null;
+    var _token as String? = null;
+
+    function reload() as Void {
+        _baseUrl = null;
+        _token = null;
+        getBaseUrl();
+        getApiToken();
+    }
+
     function getBaseUrl() as String {
-        try {
-            var v = Application.Properties.getValue("apiBaseUrl");
-            if (v instanceof String && (v as String).length() > 8) {
-                return trimTrailingSlash(v as String);
-            }
-        } catch (e) {
-            // Fall back to default when running sideloaded without properties
+        var cached = _baseUrl;
+        if (cached != null) {
+            return cached;
         }
-        return trimTrailingSlash(DEFAULT_BASE_URL);
+        var url = DEFAULT_BASE_URL;
+        var v = readStringProperty("baseUrl");
+        // Ignore anything that isn't an https URL (Connect IQ blocks plain http anyway).
+        if (v.length() > 10 && v.find("https://") == 0) {
+            url = v;
+        }
+        var result = trimTrailingSlash(url);
+        _baseUrl = result;
+        return result;
     }
 
     function getApiToken() as String {
+        var cached = _token;
+        if (cached != null) {
+            return cached;
+        }
+        var v = readStringProperty("apiToken");
+        var result = (v.length() > 0) ? v : DEFAULT_API_TOKEN;
+        _token = result;
+        return result;
+    }
+
+    function hasApiToken() as Boolean {
+        return getApiToken().length() > 0;
+    }
+
+    function readStringProperty(key as String) as String {
         try {
-            var v = Application.Properties.getValue("apiToken");
-            if (v instanceof String && (v as String).length() > 0) {
-                return v as String;
+            var v = Application.Properties.getValue(key);
+            if (v instanceof String) {
+                return trim(v as String);
             }
         } catch (e) {
+            // Property missing (e.g. older settings store); use defaults.
         }
-        return DEFAULT_API_TOKEN;
+        return "";
     }
 
     function getScreenWidth() as Number {
@@ -49,5 +89,26 @@ module Config {
             return url.substring(0, n - 1);
         }
         return url;
+    }
+
+    // Strip leading/trailing spaces, tabs and newlines (pasted keys often carry them).
+    function trim(s as String) as String {
+        var chars = s.toCharArray();
+        var start = 0;
+        var end = chars.size();
+        while (start < end && isSpace(chars[start])) {
+            start++;
+        }
+        while (end > start && isSpace(chars[end - 1])) {
+            end--;
+        }
+        if (start == 0 && end == chars.size()) {
+            return s;
+        }
+        return s.substring(start, end) as String;
+    }
+
+    function isSpace(c as Char) as Boolean {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
     }
 }

@@ -80,21 +80,51 @@ openssl pkcs8 -topk8 -inform PEM -outform DER \
 chmod 400 ~/.config/garmin-ciq/developer_key.*
 ```
 
-### 3. Compile for Your Watch
-Point the build at your own backend URL & token via environment variables (leaves git clean, no secrets committed):
+### 3. Access key and server URL (app settings)
+The watch app reads two settings, editable in the **Connect IQ** phone app (or Garmin Express) under *UK Transit Nav → Settings*:
+
+| Setting | Property | Notes |
+|---|---|---|
+| **Access key** | `apiToken` | The backend's `WATCH_API_TOKEN`. Empty by default in store builds. |
+| **Server URL (optional)** | `baseUrl` | Defaults to the live server. Only `https://` URLs are used. |
+
+A setting that is filled in wins; when it is empty the app falls back to the value baked in at build time (`Config.mc`). Settings are re-read as soon as they change (`onSettingsChanged`). With no key at all the watch shows **"Access key needed — Set Access key in Connect IQ app"** instead of making requests that would fail with 401.
+
+### 4a. Cable build (sideload, key baked in)
+For testing on your own watch today. The key is passed via environment variables, so git stays clean:
 ```bash
 cd watch
 WATCH_BASE_URL="https://your-backend-url" \
 WATCH_API_TOKEN="your-secret-token" \
-./build.sh venu3
-# Or for a Forerunner:
-# ./build.sh fr265 fr965
+./build.sh venu3 fr265
 ```
-
-### 4. Sideload onto Your Watch via USB
-- Plug your Garmin watch into your computer over USB.
+`build.sh` restores `Config.mc` afterwards (empty token). Then sideload:
+- Plug the watch in over USB.
 - Copy `watch/bin/uknav-<device>.prg` into the watch's `GARMIN/APPS/` folder (or on Linux run `./sideload.sh bin/uknav-venu3.prg`).
-- Unplug the watch — it will verify and install **UK Transit Nav** in your Apps list.
+- Unplug: the watch verifies and installs **UK Transit Nav**.
+
+### 4b. Store build (Connect IQ Store private beta)
+Store packages **never** contain the access key: each tester enters it in the app settings.
+```bash
+cd watch
+./release.sh            # bumps the patch version (0.2.0 -> 0.2.1) and exports bin/uknav-<version>.iq
+./release.sh minor      # or: major | 0.4.0 | --no-bump
+# Optional leak check: fails if the key is found anywhere inside the .iq
+UKNAV_VERIFY_TOKEN="the-key" ./release.sh --no-bump
+```
+`release.sh` refuses to build if `Config.mc` has a non-empty `DEFAULT_API_TOKEN`, builds every product in `manifest.xml` (release mode, `monkeyc -e -r`) and signs with the same developer key as cable builds.
+
+**Versioning:** the version lives in `manifest.xml` (`<iq:application version="X.Y.Z">`, which the store compares) and `resources/strings/strings.xml` (`AppVersion`, shown on the watch). `release.sh` keeps both in step. Every upload needs a higher version. Never change the app `id` in `manifest.xml`, or the store treats it as a different app.
+
+**Private beta upload flow:**
+1. Run `./release.sh` and commit the version bump.
+2. Sign in to the [Connect IQ developer dashboard](https://apps.garmin.com/developer/dashboard).
+3. First time: *Upload an app* → choose `bin/uknav-<version>.iq` → tick **Beta app** so it is not publicly listed (a beta app is only offered to the Garmin account that uploaded it, so upload with the same account the watch is paired to) → fill in the listing and submit. Later releases: open the app → *Upload a new version* → choose the new `.iq`.
+4. Once Garmin approves it, install it from the Connect IQ phone app. Updates then arrive over Bluetooth.
+5. In the Connect IQ app, open *UK Transit Nav → Settings* and paste the **Access key** once. It survives later updates.
+6. Remove any sideloaded copy (`GARMIN/APPS/UKNAV.PRG`) first so you don't have two copies of the app.
+
+**Adding a watch model:** add the `<iq:product>` to `manifest.xml`, download its profile (`connect-iq-sdk-manager device download -d <id>`), and add a `<id>.resourcePath` line to `monkey.jungle` pointing at the launcher icon of its size (see the device's `compiler.json` → `launcherIcon`). Icons are rendered from `art/launcher_icon.svg`, e.g. `rsvg-convert -w 70 -h 70 art/launcher_icon.svg -o resources-launcher/70/drawables/launcher_icon.png`.
 
 ---
 

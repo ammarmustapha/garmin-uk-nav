@@ -1,5 +1,9 @@
 <strings>
     <string id="AppName">UK Transit Nav</string>
-    <string id="ApiBaseUrlTitle">Backend Base URL</string>
-    <string id="ApiTokenTitle">API Key / Token</string>
+    <!-- Bumped by release.sh together with the manifest version. -->
+    <string id="AppVersion">0.2.0</string>
+    <string id="ApiTokenTitle">Access key</string>
+    <string id="ApiTokenPrompt">Paste the UK Nav access key</string>
+    <string id="BaseUrlTitle">Server URL (optional)</string>
+    <string id="BaseUrlPrompt">Leave as is unless told otherwise</string>
 </strings>

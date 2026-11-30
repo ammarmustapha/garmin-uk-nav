@@ -12,6 +12,7 @@ class MapNavView extends WatchUi.View {
     // Single active bitmap in RAM at any time
     private var _bitmap as Graphics.BitmapReference or WatchUi.BitmapResource or Null = null;
     private var _status as String = "";
+    private var _mq as Marquee = new Marquee();
 
     function initialize(tripData as Dictionary, gpsTracker as GpsTracker, initialLeg as Number) {
         View.initialize();
@@ -31,10 +32,12 @@ class MapNavView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        _mq.start();
         loadActiveTile();
     }
 
     function onHide() as Void {
+        _mq.stop();
         // Release active bitmap to keep RAM free
         _bitmap = null;
     }
@@ -144,7 +147,7 @@ class MapNavView extends WatchUi.View {
             topText = "Next: " + GeoMath.formatDist(distNext);
         }
         if (topText.length() > 0) {
-            drawOverlayPill(dc, w / 2, (h * 11) / 100, topText, Graphics.COLOR_WHITE);
+            drawOverlayPill(dc, 1, w / 2, (h * 11) / 100, topText, Graphics.COLOR_WHITE);
         }
 
         // Bottom tile indicator pill
@@ -152,7 +155,7 @@ class MapNavView extends WatchUi.View {
             var tile = _tiles[_tileIdx] as Dictionary;
             var lbl = (tile["lbl"] instanceof String) ? (tile["lbl"] as String) : "Map";
             var botText = lbl + " (" + (_tileIdx + 1).toString() + "/" + _tiles.size().toString() + ")";
-            drawOverlayPill(dc, w / 2, (h * 86) / 100, botText, 0x93C5FD);
+            drawOverlayPill(dc, 2, w / 2, (h * 86) / 100, botText, 0x93C5FD);
         }
     }
 
@@ -207,14 +210,22 @@ class MapNavView extends WatchUi.View {
         dc.setPenWidth(1);
     }
 
-    private function drawOverlayPill(dc as Graphics.Dc, cx as Number, cy as Number, text as String, color as Number) as Void {
-        var dims = dc.getTextDimensions(text, Graphics.FONT_XTINY);
-        var pw = dims[0] + 22;
-        var ph = dims[1] + 8;
+    // Pill sized to the text but never wider than the round screen allows at
+    // that height; longer text scrolls inside it.
+    private function drawOverlayPill(dc as Graphics.Dc, slot as Number, cx as Number, cy as Number, text as String, color as Number) as Void {
+        var font = Graphics.FONT_XTINY;
+        var fh = dc.getFontHeight(font);
+        var ph = fh + 8;
+        var chord = _mq.chordBounds(dc, cy - ph / 2, ph);
+        var maxPw = chord[1] - chord[0];
+        var pw = dc.getTextWidthInPixels(text, font) + 22;
+        if (pw > maxPw) {
+            pw = maxPw;
+        }
         dc.setColor(0x0F172A, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(cx - pw / 2, cy - ph / 2, pw, ph, ph / 2);
         dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(cx, cy - dims[1] / 2, Graphics.FONT_XTINY, text, Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawInBox(dc, slot, cx - pw / 2 + 11, cy - fh / 2, pw - 22, font, text, Graphics.TEXT_JUSTIFY_CENTER, cx);
     }
 }
 
