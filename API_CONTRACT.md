@@ -54,8 +54,11 @@ Returns up to 6 nearest UK/London transit stops with up to 3 live departures eac
 ```
 Modes `m`: `"tube"`, `"elizabeth"`, `"overground"`, `"dlr"`, `"bus"`, `"rail"`, `"tram"`, `"walk"`.
 
-### `GET /api/plan?from=<lat,lon|query>&to=<lat,lon|query>&mode=transit|walk|cycle` (Budget: ≤ 4 KB)
-Plans a UK journey (TfL Unified API for London/TfL + Google Routes API v2 or OSRM fallback for UK-wide), caches the full trimmed trip server-side for 30 min, and returns up to 3 options:
+### `GET /api/plan?from=<lat,lon|query>&to=<lat,lon|query>&mode=transit|walk|cycle[&near=<lat,lon>]` (Budget: ≤ 4 KB)
+Plans a UK journey (TfL Unified API for London/TfL + Google Routes API v2 or OSRM fallback for UK-wide), caches the full trimmed trip server-side for 30 min, and returns up to 3 options.
+
+**Place lookup near the caller.** When one end is a `lat,lon` (the watch always sends its position as `from`), the text end is resolved near that point: a TfL station (StopPoint search, tube/rail/DLR/Overground/Elizabeth/tram) within 50 km wins, then an OpenStreetMap place within 50 km, then a TfL bus stop within 50 km. A nearby street or bus stop whose name only *contains* the query (e.g. "Leeds Road" for "Leeds") is used only if nothing UK-wide matches. Only if nothing is near does the lookup fall back to UK-wide OpenStreetMap. Postcodes always go to postcodes.io. When both ends are text, pass `near=<lat,lon>` to get the same bias. Example: from Oxford Circus, `to=Kings Cross` resolves to King's Cross & St Pancras International, not the Kings Cross hamlet in Buckinghamshire.
+
 ```json
 {
   "to": "King's Cross St. Pancras",
@@ -145,8 +148,8 @@ Returns the full watch-ready compact itinerary, walking waypoints, simplified ro
 
 ### PWA Management Endpoints
 - `GET /api/favourites` — list favourites
-- `POST /api/favourites` — `{ "n": "Home", "q": "SW1A 1AA", "lat": 51.501, "lon": -0.141 }` (auto-geocodes if `lat`/`lon` omitted)
+- `POST /api/favourites` — `{ "n": "Home", "q": "SW1A 1AA", "lat": 51.501, "lon": -0.141 }` (auto-geocodes if `lat`/`lon` omitted; add `"near": "lat,lon"` to resolve the query near that point)
 - `DELETE /api/favourites/:id` — remove favourite
-- `POST /api/queue` — `{ "from": "lat,lon or query", "to": "query or lat,lon", "mode": "transit" }` — plans the trip and sets it as the watch's `queued` trip.
+- `POST /api/queue` — `{ "from": "lat,lon or query", "to": "query or lat,lon", "mode": "transit", "near": "lat,lon (optional)" }` — plans the trip (same near-caller place lookup as `/api/plan`) and sets it as the watch's `queued` trip.
 - `DELETE /api/queue` — clears the queued trip.
 - `GET /share?title=&text=&url=` — Web Share Target handler on the PWA that extracts a place/postcode/Google Maps or Citymapper share URL and pre-fills "Send to Watch".

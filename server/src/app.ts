@@ -117,6 +117,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       tflAppKey: config.tflAppKey,
       googleMapsApiKey: config.googleMapsApiKey,
       fetchImpl,
+      near: parseLatLon(c.req.query('near') ?? ''),
     });
 
     if (!result) {
@@ -198,7 +199,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
   });
 
   app.post('/api/favourites', async (c) => {
-    let body: { id?: string; n?: string; q?: string; lat?: number; lon?: number };
+    let body: { id?: string; n?: string; q?: string; lat?: number; lon?: number; near?: string };
     try {
       body = await c.req.json();
     } catch {
@@ -219,7 +220,10 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       if (parsed) {
         [lat, lon] = parsed;
       } else {
-        const geo = await geocodeUK(q, fetchImpl);
+        const geo = await geocodeUK(q, fetchImpl, {
+          near: parseLatLon(typeof body.near === 'string' ? body.near : ''),
+          tflAppKey: config.tflAppKey,
+        });
         if (!geo) {
           return c.json({ err: 'geocode_failed' }, 400);
         }
@@ -243,7 +247,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Send-to-Watch Queue ---
   app.post('/api/queue', async (c) => {
-    let body: { tripId?: string; from?: string; to?: string; mode?: string };
+    let body: { tripId?: string; from?: string; to?: string; mode?: string; near?: string };
     try {
       body = await c.req.json();
     } catch {
@@ -283,6 +287,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       tflAppKey: config.tflAppKey,
       googleMapsApiKey: config.googleMapsApiKey,
       fetchImpl,
+      near: parseLatLon(typeof body.near === 'string' ? body.near : ''),
     });
 
     if (!result || !result.primarySummary) {
