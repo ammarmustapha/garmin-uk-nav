@@ -336,22 +336,35 @@ export async function renderTripMapTile(
   const colorSteps = [Math.min(colors, 32), Math.min(colors, 24), 16, 12];
   let png: Buffer = Buffer.alloc(0);
 
+  const quantize = (pipeline: sharp.Sharp, cCount: number) =>
+    pipeline
+      .clone()
+      .png({ palette: true, colours: cCount, compressionLevel: 9, effort: 10, dither: 0 })
+      .toBuffer();
+
   for (let i = 0; i < colorSteps.length; i++) {
     const cCount = colorSteps[i]!;
     if (i > 0 && cCount === colorSteps[i - 1]) continue;
-    png = await composited
-      .clone()
-      .png({
-        palette: true,
-        colours: cCount,
-        compressionLevel: 9,
-        effort: 10,
-        dither: 0,
-      })
-      .toBuffer();
+    png = await quantize(composited, cCount);
     if (png.byteLength <= BYTE_BUDGETS.mapTile) {
       break;
     }
+  }
+
+  // Dense areas (central London at low zoom) can still exceed the budget: soften the
+  // base map's fine street/label texture, then re-overlay the crisp route and markers.
+  // A median filter drops speckle and small label glyphs but keeps street edges.
+  for (const size of [3, 5, 7]) {
+    if (png.byteLength <= BYTE_BUDGETS.mapTile) break;
+    const softBase = await sharp(baseForComposite)
+      .median(size)
+      .png({ palette: true, colours: 4, dither: 0 })
+      .toBuffer();
+    const softened = sharp(softBase)
+      .toColourspace('srgb')
+      .ensureAlpha()
+      .composite([{ input: overlaySvg, top: 0, left: 0 }]);
+    png = await quantize(softened, 12);
   }
 
   return { png, bbox };

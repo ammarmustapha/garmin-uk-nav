@@ -134,6 +134,34 @@ async function makeMockCartoTilePng(): Promise<Buffer> {
     .toBuffer();
 }
 
+
+// Dense, street-map-like tile (many thin streets + label-sized specks) that defeats
+// plain palette quantization, like central London at overview zoom.
+async function makeDenseTilePng(seed: number): Promise<Buffer> {
+  let x = seed;
+  const rnd = () => {
+    x = (x * 1103515245 + 12345) % 2147483648;
+    return x / 2147483648;
+  };
+  const parts: string[] = [];
+  for (let i = 0; i < 700; i++) {
+    const x1 = Math.round(rnd() * 256);
+    const y1 = Math.round(rnd() * 256);
+    const x2 = Math.round(x1 + (rnd() - 0.5) * 120);
+    const y2 = Math.round(y1 + (rnd() - 0.5) * 120);
+    const shade = 150 + Math.round(rnd() * 100);
+    parts.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="rgb(${shade},${shade},${shade})" stroke-width="${1 + Math.round(rnd() * 2)}"/>`);
+  }
+  for (let i = 0; i < 4000; i++) {
+    const shade = Math.round(rnd() * 120);
+    parts.push(`<rect x="${Math.round(rnd() * 254)}" y="${Math.round(rnd() * 254)}" width="2" height="2" fill="rgb(${shade},${shade},${shade})"/>`);
+  }
+  return sharp({ create: { width: 256, height: 256, channels: 4, background: { r: 242, g: 239, b: 233, alpha: 1 } } })
+    .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">${parts.join('')}</svg>`) }])
+    .png()
+    .toBuffer();
+}
+
 describe('sharp dark-mode map tile compositor', () => {
   it('renders 454x454 (Venu 3) and 260x260 (Forerunner) PNGs <= 35KB and uses local disk cache', async () => {
     const dataDir = await makeTempDir();
@@ -202,6 +230,23 @@ describe('sharp dark-mode map tile compositor', () => {
     expect(meta.format).toBe('png');
     expect(meta.width).toBe(454);
     expect(meta.height).toBe(454);
+    expect(res!.png.byteLength).toBeLessThanOrEqual(BYTE_BUDGETS.mapTile);
+  });
+  it('keeps dense city tiles within the 35KB budget', async () => {
+    const dataDir = await makeTempDir();
+    let n = 0;
+    const denseFetch: typeof fetch = async () => {
+      const png = await makeDenseTilePng(++n);
+      return new Response(new Uint8Array(png), { status: 200, headers: { 'Content-Type': 'image/png' } });
+    };
+    const res = await renderTripMapTile(SAMPLE_STORED_TRIP, 'ov', 454, 454, 64, {
+      dataDir,
+      fetchImpl: denseFetch,
+    });
+    expect(res).not.toBeNull();
+    const meta = await sharp(res!.png).metadata();
+    expect(meta.format).toBe('png');
+    expect(meta.width).toBe(454);
     expect(res!.png.byteLength).toBeLessThanOrEqual(BYTE_BUDGETS.mapTile);
   });
 });

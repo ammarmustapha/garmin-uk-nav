@@ -32,6 +32,7 @@ export function cleanStopName(raw: string | undefined): string {
     .replace(/\s+Overground Station$/i, '')
     .replace(/\s+Tram Stop$/i, '')
     .replace(/\s+\(London\)$/i, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
