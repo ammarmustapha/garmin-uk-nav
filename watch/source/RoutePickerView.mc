@@ -67,7 +67,7 @@ class RoutePickerView extends WatchUi.View {
         for (var i = 0; i < _opts.size(); i++) {
             var opt = _opts[i] as Dictionary;
             var tid = opt["id"] as String;
-            var mins = (opt["mins"] instanceof Numeric) ? (opt["mins"] as Numeric).toNumber().toString() + "m" : "";
+            var mins = GeoMath.isNum(opt["mins"]) ? (opt["mins"] as Numeric).toNumber().toString() + "m" : "";
             var eta = (opt["eta"] instanceof String) ? (" · " + (opt["eta"] as String)) : "";
             var title = mins + eta;
             var summary = buildLegsSummary(opt["legs"]);

@@ -96,18 +96,18 @@ class GpsTracker {
         if (d <= 25.0f && !_buzzedNear) {
             _buzzedNear = true;
             _buzzedFar = true;
-            vibrate([
+            buzz([
                 new Attention.VibeProfile(90, 220),
                 new Attention.VibeProfile(0, 120),
                 new Attention.VibeProfile(90, 220)
             ]);
         } else if (d <= 100.0f && !_buzzedFar) {
             _buzzedFar = true;
-            vibrate([new Attention.VibeProfile(65, 180)]);
+            buzz([new Attention.VibeProfile(65, 180)]);
         }
     }
 
-    private function vibrate(profiles as Array<Attention.VibeProfile>) as Void {
+    private function buzz(profiles as Array<Attention.VibeProfile>) as Void {
         if (Attention has :vibrate) {
             Attention.vibrate(profiles);
         }

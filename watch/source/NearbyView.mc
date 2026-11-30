@@ -67,7 +67,7 @@ class NearbyView extends WatchUi.View {
 
         var stop = _stops[_index] as Dictionary;
         var name = (stop["n"] instanceof String) ? (stop["n"] as String) : "Stop";
-        var dist = (stop["dist"] instanceof Numeric) ? GeoMath.formatDist(stop["dist"] as Numeric) : "";
+        var dist = GeoMath.isNum(stop["dist"]) ? GeoMath.formatDist(stop["dist"] as Numeric) : "";
         var header = (_index + 1).toString() + "/" + _stops.size().toString() + " · " + dist;
 
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
@@ -100,7 +100,7 @@ class NearbyView extends WatchUi.View {
 
             var ln = (dep["ln"] instanceof String) ? (dep["ln"] as String) : "";
             var dir = (dep["dir"] instanceof String) ? (dep["dir"] as String) : "";
-            var mins = (dep["min"] instanceof Numeric) ? (dep["min"] as Numeric).toNumber() : 0;
+            var mins = GeoMath.isNum(dep["min"]) ? (dep["min"] as Numeric).toNumber() : 0;
             var minStr = (mins <= 0) ? "Due" : (mins.toString() + "m");
 
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);

@@ -49,7 +49,7 @@ class JourneyView extends WatchUi.View {
 
     function openActionsMenu() as Void {
         var menu = new WatchUi.Menu2({ :title => "Trip Actions" });
-        var tid = trip["id"] as String;
+        var tid = trip["id"] as String?;
         var saved = (tid != null) && OfflineStore.hasTrip(tid);
         menu.addItem(new WatchUi.MenuItem(saved ? "Re-save Offline" : "Save for Offline", "Itinerary + map tiles", "save", {}));
         menu.addItem(new WatchUi.MenuItem("Visual Map", "Live GPS & route", "map", {}));
@@ -61,7 +61,7 @@ class JourneyView extends WatchUi.View {
     }
 
     function refreshLive() as Void {
-        var tid = trip["id"] as String;
+        var tid = trip["id"] as String?;
         if (tid == null) {
             return;
         }
@@ -123,7 +123,7 @@ class JourneyView extends WatchUi.View {
         var leg = _legs[legIndex] as Dictionary;
         var col = GeoMath.parseHexColor(leg["c"] as String?, 0x0098D4);
         var lineName = (leg["ln"] instanceof String) ? (leg["ln"] as String) : "Leg";
-        var mins = (leg["mins"] instanceof Numeric) ? (leg["mins"] as Numeric).toNumber().toString() + "m" : "";
+        var mins = GeoMath.isNum(leg["mins"]) ? (leg["mins"] as Numeric).toNumber().toString() + "m" : "";
         var eta = (trip["eta"] instanceof String) ? (trip["eta"] as String) : "";
         var isOffline = (trip["offline"] == true) || (gps.accuracy == Position.QUALITY_NOT_AVAILABLE);
 
@@ -170,7 +170,7 @@ class JourneyView extends WatchUi.View {
         }
         if (plat.length() > 0) {
             detail1 = (detail1.length() > 0) ? (detail1 + " · " + plat) : plat;
-        } else if (leg["dist"] instanceof Numeric) {
+        } else if (GeoMath.isNum(leg["dist"])) {
             var dStr = GeoMath.formatDist(leg["dist"] as Numeric);
             detail1 = (detail1.length() > 0) ? (detail1 + " · " + dStr) : dStr;
         }

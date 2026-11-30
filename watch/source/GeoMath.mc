@@ -63,6 +63,12 @@ module GeoMath {
         return lat >= minLat && lat <= maxLat && lon >= minLon && lon <= maxLon;
     }
 
+    // Numeric is a type alias, so `instanceof Numeric` does not compile.
+    function isNum(v as Object?) as Boolean {
+        return v instanceof Lang.Number || v instanceof Lang.Float ||
+            v instanceof Lang.Double || v instanceof Lang.Long;
+    }
+
     function formatDist(meters as Numeric) as String {
         var m = meters.toFloat();
         if (m < 1000.0f) {
