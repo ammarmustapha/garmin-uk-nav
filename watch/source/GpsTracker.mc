@@ -102,8 +102,11 @@ class GpsTracker {
     }
 
     // A fix good and fresh enough to steer by.
+    // A live fix (POOR or better: city streets often report POOR) from the last
+    // 15 s. LAST_KNOWN and stale positions don't count: indoors they are where
+    // the trip was planned, which produced a bogus "Next: 3m".
     function hasGoodFix(nowMs as Number) as Boolean {
-        return hasFix && accuracy >= Position.QUALITY_USABLE && (nowMs - lastFixMs) < 15000;
+        return hasFix && accuracy >= Position.QUALITY_POOR && (nowMs - lastFixMs) < 15000;
     }
 
     function headingDeg() as Float {
@@ -159,7 +162,7 @@ class GpsTracker {
             lat = deg[0];
             lon = deg[1];
             hasFix = true;
-            if (accuracy >= Position.QUALITY_USABLE) {
+            if (accuracy >= Position.QUALITY_POOR) {
                 lastFixMs = System.getTimer();
             }
         }

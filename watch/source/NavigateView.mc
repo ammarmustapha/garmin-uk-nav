@@ -54,6 +54,7 @@ class NavigateView extends WatchUi.View {
     private var _stopsByGps as Boolean = false;
     private var _transitAlerted as Number = 0;
     private var _depMin as Number = -1;
+    private var _legStartMs as Number = 0;
     private var _arrMin as Number = -1;
 
     // Flow
@@ -112,9 +113,9 @@ class NavigateView extends WatchUi.View {
     function onLayout(dc as Graphics.Dc) as Void {
         _w = dc.getWidth();
         _h = dc.getHeight();
-        _bannerH = (_h * 29) / 100;
+        _bannerH = (_h * 36) / 100;
         _bandTop = _bannerH;
-        _bandBot = (_h * 80) / 100;
+        _bandBot = (_h * 76) / 100;
         _ax = _w / 2;
         _ay = _bandTop + ((_bandBot - _bandTop) * 78) / 100;
     }
@@ -192,6 +193,7 @@ class NavigateView extends WatchUi.View {
         _forceTile = true;
         _tile = null;
         _tileStatic = false;
+        _legStartMs = System.getTimer();
 
         var leg = currentLeg();
         if (leg == null) {
@@ -254,6 +256,23 @@ class NavigateView extends WatchUi.View {
         var sp = NavLogic.decodePoly(leg["sp"] as Array);
         if (sp.size() == 0 || sp.size() != _stops.size()) {
             return; // incomplete: timetable only
+        }
+        // Prefer the train's own route: TfL stop coordinates can be a station
+        // hub centroid hundreds of metres from the platforms, so project each
+        // stop onto the line and end the last stop at the line's end.
+        if (legPts.size() >= 2) {
+            var lp = new NavPath(legPts);
+            var hint = 0;
+            var prevA = 0.0f;
+            for (var k = 0; k < sp.size(); k++) {
+                var a = (k == sp.size() - 1) ? lp.total : lp.alongOf(sp[k][0], sp[k][1], hint);
+                hint = lp.lastSeg;
+                if (a < prevA) { a = prevA; }
+                prevA = a;
+                _stopAlong.add(a);
+            }
+            _stopPath = lp;
+            return;
         }
         var board = null as Array<Double>?;
         if (legPts.size() > 0) {
@@ -346,7 +365,10 @@ class NavigateView extends WatchUi.View {
         if (end != null) {
             endD = GeoMath.haversineMeters(_gps.lat, _gps.lon, end[0], end[1]);
         }
-        if ((path.total - _along <= NavLogic.ARRIVE_M && _perp < 30.0f) || endD <= NavLogic.ARRIVE_M) {
+        // Not in the first seconds of a leg (e.g. still at a station's hub
+        // coordinate right after the train), unless the walk is tiny.
+        var settled = (now - _legStartMs) > 15000 || path.total < 40.0f;
+        if (settled && ((path.total - _along <= NavLogic.ARRIVE_M && _perp < 30.0f) || endD <= NavLogic.ARRIVE_M)) {
             finishLeg();
             return;
         }
@@ -706,7 +728,8 @@ class NavigateView extends WatchUi.View {
             drawTransit(dc);
         }
         if (_flash.length() > 0 && System.getTimer() < _flashUntil) {
-            drawPill(dc, 7, _w / 2, _bandTop + 26, _flash, Graphics.COLOR_WHITE, 0x1E293B);
+            var fy = _isWalk ? _bandTop + 26 : (_h * 80) / 100;
+            drawPill(dc, 7, _w / 2, fy, _flash, Graphics.COLOR_WHITE, 0x1E293B);
         }
     }
 
@@ -858,12 +881,13 @@ class NavigateView extends WatchUi.View {
         }
         var kind = NavLogic.arrowFor(typ, mod);
 
-        var iconCx = (_w * 27) / 100;
-        var iconCy = (_bannerH * 60) / 100;
-        var iconS = (_bannerH * 30) / 100;
+        // Row 1: arrow + distance, centred as a pair; row 2: street, full width.
+        var iconCx = (_w * 33) / 100;
+        var iconCy = (_bannerH * 42) / 100;
+        var iconS = (_bannerH * 19) / 100;
         drawManeuver(dc, kind, NavLogic.angleForMod(mod), iconCx, iconCy, iconS, Graphics.COLOR_WHITE);
 
-        var textX = (_w * 42) / 100;
+        var textX = (_w * 46) / 100;
         var distText = "--";
         if (_rerouting) {
             distText = "...";
@@ -871,12 +895,12 @@ class NavigateView extends WatchUi.View {
             distText = NavLogic.formatTurnDist(_distToTurn);
         }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(textX, (_bannerH * 14) / 100, Graphics.FONT_MEDIUM, distText, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.drawText(textX, iconCy, Graphics.FONT_LARGE, distText, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
 
         var line2 = "";
         var col = C_ROUTE;
         if (_rerouting) {
-            line2 = "Rerouting…";
+            line2 = "Rerouting...";
             col = C_WARN;
         } else if (_offMsg.length() > 0) {
             line2 = _offMsg;
@@ -889,11 +913,10 @@ class NavigateView extends WatchUi.View {
             var txt = turnField(cur, 2);
             line2 = (txt != null) ? txt : "";
         }
-        var y2 = (_bannerH * 58) / 100;
         var fh = dc.getFontHeight(Graphics.FONT_SMALL);
-        var bounds = _mq.chordBounds(dc, y2, fh);
+        var y2 = _bannerH - fh - 8;
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        _mq.drawInBox(dc, 1, textX, y2, bounds[1] - textX - 6, Graphics.FONT_SMALL, line2, Graphics.TEXT_JUSTIFY_LEFT, textX);
+        _mq.drawCentered(dc, 1, y2, Graphics.FONT_SMALL, line2);
     }
 
     // "Oxford Circus, then Victoria line" when the walk ends at a station.
@@ -935,9 +958,10 @@ class NavigateView extends WatchUi.View {
         var etaSec = ct.hour * 3600 + ct.min * 60 + secLeft;
         var etaH = (etaSec / 3600) % 24;
         var etaM = (etaSec % 3600) / 60;
-        var line1 = etaH.format("%02d") + ":" + etaM.format("%02d") + "  ·  " + ((secLeft + 59) / 60).toString() + " min  ·  " + GeoMath.formatDist(distLeft);
+        var line1 = etaH.format("%02d") + ":" + etaM.format("%02d") + " · " + ((secLeft + 59) / 60).toString() + " min";
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         _mq.drawCentered(dc, 2, y1, Graphics.FONT_TINY, line1);
+        var distTxt = GeoMath.formatDist(distLeft);
 
         var line2 = "";
         var col = C_DIM;
@@ -955,7 +979,7 @@ class NavigateView extends WatchUi.View {
                 line2 = "Then " + lineName(next);
                 var dir = (next["dir"] instanceof String) ? (next["dir"] as String) : "";
                 if (dir.length() > 0) {
-                    line2 = line2 + " → " + dir;
+                    line2 = line2 + " to " + dir;
                 }
                 var plat = (next["plat"] instanceof String) ? (next["plat"] as String) : "";
                 if (plat.length() > 0) {
@@ -968,7 +992,9 @@ class NavigateView extends WatchUi.View {
             }
         }
         if (line2.length() == 0 && !_showPreview) {
-            line2 = "Tap for next turn";
+            line2 = distTxt + " left";
+        } else {
+            line2 = distTxt + " · " + line2;
         }
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         _mq.drawCentered(dc, 3, y1 + fh, Graphics.FONT_XTINY, line2);
@@ -1022,16 +1048,16 @@ class NavigateView extends WatchUi.View {
         var dir = (leg["dir"] instanceof String) ? (leg["dir"] as String) : "";
 
         // Line badge
-        var pillW = (_w * 56) / 100;
+        var pillW = (_w * 60) / 100;
         var pillH = (_h * 10) / 100;
-        var pillY = (_h * 8) / 100;
+        var pillY = (_h * 12) / 100;
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle((_w - pillW) / 2, pillY, pillW, pillH, pillH / 2);
         var tc = (col == 0xFFD300 || col == 0xF3A9BB || col == 0xA0A5A9 || col == 0x95CDBA) ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
         dc.setColor(tc, Graphics.COLOR_TRANSPARENT);
         var badge = lineName(leg);
         if (dir.length() > 0) {
-            badge = badge + " → " + dir;
+            badge = badge + " to " + dir;
         }
         var bf = Graphics.FONT_TINY;
         _mq.drawInBox(dc, 4, (_w - pillW) / 2 + pillH / 2, pillY + (pillH - dc.getFontHeight(bf)) / 2, pillW - pillH, bf, badge, Graphics.TEXT_JUSTIFY_CENTER, _w / 2);
@@ -1057,13 +1083,15 @@ class NavigateView extends WatchUi.View {
             sub = "get off at " + dest;
         }
         dc.setColor(bigCol, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(_w / 2, (_h * 20) / 100, Graphics.FONT_LARGE, big, Graphics.TEXT_JUSTIFY_CENTER);
+        var bigY = (_h * 24) / 100;
+        dc.drawText(_w / 2, bigY, Graphics.FONT_LARGE, big, Graphics.TEXT_JUSTIFY_CENTER);
+        var subY = bigY + dc.getFontHeight(Graphics.FONT_LARGE);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 5, (_h * 34) / 100, Graphics.FONT_SMALL, sub);
+        _mq.drawCentered(dc, 5, subY, Graphics.FONT_TINY, sub);
 
         // Remaining stops, top to bottom, ending at the stop to get off
-        var listTop = (_h * 45) / 100;
-        var listBot = (_h * 78) / 100;
+        var listTop = subY + dc.getFontHeight(Graphics.FONT_TINY) + 26;
+        var listBot = (_h * 77) / 100;
         var firstIdx = n - _stopsLeft;
         if (firstIdx < 0) { firstIdx = 0; }
         var shown = n - firstIdx;
@@ -1089,7 +1117,7 @@ class NavigateView extends WatchUi.View {
                 dc.fillCircle(lineX, ys[k2], isDest ? 6 : 3);
                 var nm = (_stops[si] instanceof String) ? (_stops[si] as String) : "";
                 if (k2 == shown - 2 && n - firstIdx > 4) {
-                    nm = "… " + nm;
+                    nm = "... " + nm;
                 }
                 dc.setColor(isDest ? Graphics.COLOR_WHITE : C_DIM, Graphics.COLOR_TRANSPARENT);
                 var f = isDest ? Graphics.FONT_TINY : Graphics.FONT_XTINY;
