@@ -1,0 +1,28 @@
+{
+  "name": "Garmin UK Nav — Send to Watch",
+  "short_name": "UK Nav",
+  "description": "Plan UK transit routes and send offline map tiles directly to your Garmin watch.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090D12",
+  "theme_color": "#090D12",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "share_target": {
+    "action": "/share",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
+}

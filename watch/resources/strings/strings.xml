@@ -1,0 +1,5 @@
+<strings>
+    <string id="AppName">UK Transit Nav</string>
+    <string id="ApiBaseUrlTitle">Backend Base URL</string>
+    <string id="ApiTokenTitle">API Key / Token</string>
+</strings>

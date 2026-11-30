@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090D12" />
+  <title>UK Nav • Send to Watch</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <style>
+    :root {
+      --bg: #090d12;
+      --surface: #111822;
+      --surface-2: #16202e;
+      --border: #223042;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-ink: #06141f;
+      --green: #22c55e;
+      --danger: #f43f5e;
+      --amber: #f59e0b;
+      --radius: 14px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 15px;
+      line-height: 1.4;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 460px;
+      margin: 0 auto;
+      padding: 14px 14px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 2px 4px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand img {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand small {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .icon-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      height: 38px;
+      padding: 0 12px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.14);
+      color: var(--green);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .field label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+    }
+
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
+      min-width: 0;
+      height: 44px;
+      padding: 0 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 15px;
+      outline: none;
+    }
+
+    input:focus {
+      border-color: var(--accent);
+    }
+
+    .modes {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .mode-btn {
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .mode-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .btn {
+      height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 0 12px;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    .btn-danger {
+      background: rgba(244, 63, 94, 0.14);
+      border-color: rgba(244, 63, 94, 0.4);
+      color: #fda4af;
+      height: 34px;
+      font-size: 12px;
+      padding: 0 10px;
+    }
+
+    .btn-sm {
+      height: 34px;
+      font-size: 12px;
+      padding: 0 10px;
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .status {
+      font-size: 13px;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      color: var(--muted);
+      display: none;
+    }
+
+    .status.show {
+      display: block;
+    }
+
+    .status.err {
+      background: rgba(244, 63, 94, 0.14);
+      color: #fda4af;
+    }
+
+    .status.ok {
+      background: rgba(34, 197, 94, 0.14);
+      color: #86efac;
+    }
+
+    .queued-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .queued-dest {
+      font-size: 16px;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .queued-meta {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .opt-list, .fav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .opt-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .opt-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .opt-mins {
+      font-size: 17px;
+      font-weight: 800;
+    }
+
+    .opt-eta {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 7px;
+      background: var(--surface-2);
+      border-left: 4px solid #8e9aaf;
+      max-width: 100%;
+    }
+
+    .tile-preview {
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tile-preview img {
+      width: 240px;
+      height: 240px;
+      max-width: 100%;
+      border-radius: 50%;
+      border: 2px solid var(--border);
+      background: #0b1117;
+      display: block;
+    }
+
+    .fav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .fav-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .fav-name {
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .fav-q {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .fav-btns {
+      display: flex;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="brand">
+        <img src="/icon.svg" alt="" width="30" height="30" />
+        <div>
+          <h1>Garmin UK Nav</h1>
+          <small>Send to Watch • Self-Hosted</small>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
+    </header>
+
+    <section class="card hidden" id="keyCard">
+      <div class="card-header">
+        <h2 class="card-title">Watch API Token</h2>
+      </div>
+      <div class="input-row">
+        <input type="password" id="apiKeyInput" placeholder="Enter WATCH_API_TOKEN" autocomplete="off" />
+        <button type="button" class="btn btn-primary" id="saveKeyBtn" style="flex-shrink:0">Save</button>
+      </div>
+    </section>
+
+    <div class="status" id="statusBar" role="status" aria-live="polite"></div>
+
+    <section class="card" id="queuedCard">
+      <div class="card-header">
+        <h2 class="card-title">Queued on Watch</h2>
+        <span class="badge hidden" id="queuedBadge">Ready</span>
+      </div>
+      <div id="queuedBody" class="queued-meta">No trip queued yet.</div>
+      <div class="actions hidden" id="queuedActions">
+        <button type="button" class="btn btn-sm" id="previewQueuedBtn">Preview Tile</button>
+        <button type="button" class="btn btn-danger" id="clearQueuedBtn">Clear Queue</button>
+      </div>
+      <div class="tile-preview hidden" id="queuedPreview"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">Route Planner</h2>
+      </div>
+      <div class="field">
+        <label for="fromInput">From</label>
+        <div class="input-row">
+          <input type="text" id="fromInput" placeholder="Postcode, station, or GPS" />
+          <button type="button" class="icon-btn" id="gpsBtn" title="Use GPS">GPS</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="toInput">To</label>
+        <input type="text" id="toInput" placeholder="e.g. King's Cross or SW1A 1AA" />
+      </div>
+      <div class="modes" role="group" aria-label="Travel mode">
+        <button type="button" class="mode-btn active" data-mode="transit">Transit</button>
+        <button type="button" class="mode-btn" data-mode="walk">Walk</button>
+        <button type="button" class="mode-btn" data-mode="cycle">Cycle</button>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="planBtn">Plan Route</button>
+        <button type="button" class="btn btn-primary" id="sendBtn">Send to Watch</button>
+      </div>
+      <div class="opt-list" id="optionsList"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">Favourites</h2>
+      </div>
+      <div class="fav-list" id="favList">
+        <div class="queued-meta">No favourites saved.</div>
+      </div>
+      <div class="field">
+        <label for="favName">Add Favourite</label>
+        <div class="input-row">
+          <input type="text" id="favName" placeholder="Label (e.g. Home)" />
+          <input type="text" id="favQuery" placeholder="Postcode / Place" />
+        </div>
+      </div>
+      <button type="button" class="btn" id="addFavBtn">Save Favourite</button>
+    </section>
+  </main>
+
+  <script>
+    (() => {
+      const KEY_STORAGE = 'uknav_api_key';
+      let mode = 'transit';
+      let currentQueuedId = null;
+
+      const $ = (id) => document.getElementById(id);
+      const statusBar = $('statusBar');
+      const keyCard = $('keyCard');
+      const apiKeyInput = $('apiKeyInput');
+
+      apiKeyInput.value = localStorage.getItem(KEY_STORAGE) || '';
+
+      function showStatus(msg, kind = '') {
+        statusBar.textContent = msg;
+        statusBar.className = 'status show' + (kind ? ' ' + kind : '');
+      }
+
+      function clearStatus() {
+        statusBar.className = 'status';
+      }
+
+      function authHeaders(extra = {}) {
+        const key = (localStorage.getItem(KEY_STORAGE) || '').trim();
+        return key ? { ...extra, 'X-Api-Key': key } : extra;
+      }
+
+      async function apiFetch(url, opts = {}) {
+        const res = await fetch(url, {
+          ...opts,
+          headers: authHeaders(opts.headers || {}),
+        });
+        if (res.status === 401) {
+          keyCard.classList.remove('hidden');
+          showStatus('API key required. Enter WATCH_API_TOKEN above.', 'err');
+          throw new Error('unauthorized');
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.err || 'Request failed (' + res.status + ')');
+        }
+        return data;
+      }
+
+      $('toggleKeyBtn').addEventListener('click', () => {
+        keyCard.classList.toggle('hidden');
+      });
+
+      $('saveKeyBtn').addEventListener('click', () => {
+        localStorage.setItem(KEY_STORAGE, apiKeyInput.value.trim());
+        keyCard.classList.add('hidden');
+        showStatus('API token saved.', 'ok');
+        loadHome();
+      });
+
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          mode = btn.dataset.mode || 'transit';
+        });
+      });
+
+      function fillGps() {
+        if (!navigator.geolocation) {
+          showStatus('Geolocation unavailable in this browser.', 'err');
+          return;
+        }
+        showStatus('Locating via GPS…');
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const lat = pos.coords.latitude.toFixed(5);
+            const lon = pos.coords.longitude.toFixed(5);
+            $('fromInput').value = `${lat},${lon}`;
+            clearStatus();
+          },
+          () => showStatus('Could not get GPS fix. Enter a postcode or station.', 'err'),
+          { enableHighAccuracy: true, timeout: 8000 },
+        );
+      }
+
+      $('gpsBtn').addEventListener('click', fillGps);
+
+      async function loadHome() {
+        try {
+          const data = await apiFetch('/api/home');
+          renderQueued(data.queued);
+          renderFavs(data.favs || []);
+        } catch (err) {
+          if (err.message !== 'unauthorized') {
+            showStatus(err.message, 'err');
+          }
+        }
+      }
+
+      function renderQueued(queued) {
+        const body = $('queuedBody');
+        const badge = $('queuedBadge');
+        const actions = $('queuedActions');
+        const preview = $('queuedPreview');
+        preview.classList.add('hidden');
+        preview.innerHTML = '';
+
+        if (!queued) {
+          currentQueuedId = null;
+          body.className = 'queued-meta';
+          body.textContent = 'No trip queued yet.';
+          badge.classList.add('hidden');
+          actions.classList.add('hidden');
+          return;
+        }
+
+        currentQueuedId = queued.id;
+        badge.classList.remove('hidden');
+        actions.classList.remove('hidden');
+        body.className = 'queued-box';
+        body.innerHTML = `
+          <div class="queued-dest"></div>
+          <div class="queued-meta"></div>
+        `;
+        body.children[0].textContent = queued.to;
+        body.children[1].textContent = `${queued.mins} min • ETA ${queued.eta} • ${queued.sum}`;
+      }
+
+      async function showTilePreview(tripId, container) {
+        container.classList.remove('hidden');
+        container.innerHTML = '<div class="queued-meta">Rendering watch map tile…</div>';
+        try {
+          const trip = await apiFetch(`/api/trip/${encodeURIComponent(tripId)}?w=260&h=260&colors=64`);
+          const tile = trip.tiles && trip.tiles[0];
+          if (!tile) {
+            container.innerHTML = '<div class="queued-meta">No tile available.</div>';
+            return;
+          }
+          const img = document.createElement('img');
+          img.alt = `${trip.to} map preview`;
+          img.src = tile.url;
+          const cap = document.createElement('div');
+          cap.className = 'queued-meta';
+          cap.textContent = `${tile.lbl} • ${trip.tiles.length} watch tile(s)`;
+          container.innerHTML = '';
+          container.appendChild(img);
+          container.appendChild(cap);
+        } catch (err) {
+          container.innerHTML = `<div class="queued-meta">Preview failed: ${err.message}</div>`;
+        }
+      }
+
+      $('previewQueuedBtn').addEventListener('click', () => {
+        if (currentQueuedId) showTilePreview(currentQueuedId, $('queuedPreview'));
+      });
+
+      $('clearQueuedBtn').addEventListener('click', async () => {
+        try {
+          await apiFetch('/api/queue', { method: 'DELETE' });
+          renderQueued(null);
+          showStatus('Watch queue cleared.', 'ok');
+        } catch (err) {
+          showStatus(err.message, 'err');
+        }
+      });
+
+      function renderOptions(plan) {
+        const list = $('optionsList');
+        list.innerHTML = '';
+        if (!plan.opts || plan.opts.length === 0) {
+          list.innerHTML = '<div class="queued-meta">No routes found.</div>';
+          return;
+        }
+        plan.opts.forEach((opt) => {
+          const card = document.createElement('div');
+          card.className = 'opt-card';
+
+          const top = document.createElement('div');
+          top.className = 'opt-top';
+          top.innerHTML = `<span class="opt-mins">${opt.mins} min</span><span class="opt-eta">ETA ${opt.eta} • ${opt.walkM}m walk</span>`;
+          card.appendChild(top);
+
+          const pills = document.createElement('div');
+          pills.className = 'pills';
+          (opt.legs || []).forEach((leg) => {
+            const p = document.createElement('span');
+            p.className = 'pill';
+            p.style.borderLeftColor = '#' + (leg.c || '8E9AAF');
+            p.textContent = leg.ln;
+            pills.appendChild(p);
+          });
+          card.appendChild(pills);
+
+          const row = document.createElement('div');
+          row.className = 'actions';
+          const prevBtn = document.createElement('button');
+          prevBtn.type = 'button';
+          prevBtn.className = 'btn btn-sm';
+          prevBtn.textContent = 'Preview Tile';
+
+          const qBtn = document.createElement('button');
+          qBtn.type = 'button';
+          qBtn.className = 'btn btn-primary btn-sm';
+          qBtn.textContent = 'Send to Watch';
+
+          const previewSlot = document.createElement('div');
+          previewSlot.className = 'tile-preview hidden';
+
+          prevBtn.addEventListener('click', () => showTilePreview(opt.id, previewSlot));
+          qBtn.addEventListener('click', async () => {
+            try {
+              const res = await apiFetch('/api/queue', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tripId: opt.id }),
+              });
+              renderQueued(res.queued);
+              showStatus(`Sent "${res.queued.to}" to watch.`, 'ok');
+            } catch (err) {
+              showStatus(err.message, 'err');
+            }
+          });
+
+          row.appendChild(prevBtn);
+          row.appendChild(qBtn);
+          card.appendChild(row);
+          card.appendChild(previewSlot);
+          list.appendChild(card);
+        });
+      }
+
+      $('planBtn').addEventListener('click', async () => {
+        const from = $('fromInput').value.trim();
+        const to = $('toInput').value.trim();
+        if (!from || !to) {
+          showStatus('Enter both From and To locations.', 'err');
+          return;
+        }
+        showStatus('Planning route…');
+        try {
+          const qs = new URLSearchParams({ from, to, mode });
+          const plan = await apiFetch('/api/plan?' + qs.toString());
+          clearStatus();
+          renderOptions(plan);
+        } catch (err) {
+          showStatus(err.message, 'err');
+        }
+      });
+
+      $('sendBtn').addEventListener('click', async () => {
+        const from = $('fromInput').value.trim();
+        const to = $('toInput').value.trim();
+        if (!from || !to) {
+          showStatus('Enter both From and To locations.', 'err');
+          return;
+        }
+        showStatus('Planning & sending to watch…');
+        try {
+          const res = await apiFetch('/api/queue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from, to, mode }),
+          });
+          renderQueued(res.queued);
+          if (res.plan) renderOptions(res.plan);
+          showStatus(`Queued "${res.queued.to}" for Garmin watch.`, 'ok');
+        } catch (err) {
+          showStatus(err.message, 'err');
+        }
+      });
+
+      function renderFavs(favs) {
+        const list = $('favList');
+        list.innerHTML = '';
+        if (!favs.length) {
+          list.innerHTML = '<div class="queued-meta">No favourites saved.</div>';
+          return;
+        }
+        favs.forEach((f) => {
+          const item = document.createElement('div');
+          item.className = 'fav-item';
+
+          const info = document.createElement('div');
+          info.className = 'fav-info';
+          const nameEl = document.createElement('div');
+          nameEl.className = 'fav-name';
+          nameEl.textContent = f.n;
+          const qEl = document.createElement('div');
+          qEl.className = 'fav-q';
+          qEl.textContent = f.q;
+          info.appendChild(nameEl);
+          info.appendChild(qEl);
+
+          const btns = document.createElement('div');
+          btns.className = 'fav-btns';
+
+          const goBtn = document.createElement('button');
+          goBtn.type = 'button';
+          goBtn.className = 'btn btn-sm';
+          goBtn.textContent = 'Go';
+          goBtn.addEventListener('click', () => {
+            $('toInput').value = `${f.lat},${f.lon}`;
+            showStatus(`Destination set to ${f.n}.`, 'ok');
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn btn-danger';
+          delBtn.textContent = '×';
+          delBtn.setAttribute('aria-label', `Delete ${f.n}`);
+          delBtn.addEventListener('click', async () => {
+            try {
+              await apiFetch(`/api/favourites/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
+              loadHome();
+            } catch (err) {
+              showStatus(err.message, 'err');
+            }
+          });
+
+          btns.appendChild(goBtn);
+          btns.appendChild(delBtn);
+          item.appendChild(info);
+          item.appendChild(btns);
+          list.appendChild(item);
+        });
+      }
+
+      $('addFavBtn').addEventListener('click', async () => {
+        const n = $('favName').value.trim();
+        const q = $('favQuery').value.trim();
+        if (!n || !q) {
+          showStatus('Enter both a label and postcode/place.', 'err');
+          return;
+        }
+        showStatus('Saving favourite…');
+        try {
+          await apiFetch('/api/favourites', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ n, q }),
+          });
+          $('favName').value = '';
+          $('favQuery').value = '';
+          showStatus(`Saved "${n}".`, 'ok');
+          loadHome();
+        } catch (err) {
+          showStatus(err.message, 'err');
+        }
+      });
+
+      // Handle Web Share Target (/share?title=&text=&url=)
+      function applyShareParams() {
+        const sp = new URLSearchParams(window.location.search);
+        const title = (sp.get('title') || '').trim();
+        const text = (sp.get('text') || '').trim();
+        const url = (sp.get('url') || '').trim();
+        if (!title && !text && !url) return;
+
+        let extracted = '';
+        const combined = [url, text].filter(Boolean).join(' ');
+        const urlMatch = combined.match(/https?:\/\/\S+/i);
+        const candidateUrl = url || (urlMatch ? urlMatch[0] : '');
+
+        if (candidateUrl) {
+          try {
+            const u = new URL(candidateUrl);
+            extracted =
+              u.searchParams.get('endcoord') ||
+              u.searchParams.get('destination') ||
+              u.searchParams.get('query') ||
+              u.searchParams.get('q') ||
+              u.searchParams.get('ll') ||
+              '';
+            if (!extracted) {
+              const place = u.pathname.match(/\/maps\/place\/([^/]+)/i);
+              if (place && place[1]) extracted = decodeURIComponent(place[1]).replace(/\+/g, ' ');
+            }
+            if (!extracted) {
+              const at = u.href.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+              if (at) extracted = `${Number(at[1]).toFixed(5)},${Number(at[2]).toFixed(5)}`;
+            }
+          } catch {}
+        }
+        if (!extracted) {
+          const pc = `${title} ${text}`.match(/\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i);
+          extracted = pc ? pc[1].toUpperCase() : title || text.replace(/https?:\/\/\S+/gi, '').trim();
+        }
+
+        if (extracted) {
+          $('toInput').value = extracted;
+          showStatus(`Shared destination ready: ${extracted}`, 'ok');
+        }
+      }
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+
+      applyShareParams();
+      loadHome();
+    })();
+  </script>
+</body>
+</html>

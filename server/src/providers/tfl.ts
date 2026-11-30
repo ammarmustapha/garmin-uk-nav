@@ -1,0 +1,397 @@
+import { getLineColor, mapTflMode } from '../colors.js';
+import { douglasPeucker, round5 } from '../geo.js';
+import type {
+  Coord,
+  Departure,
+  NearbyStop,
+  PlanMode,
+  StoredLegGeo,
+  TransitMode,
+  TripLeg,
+  WalkTurn,
+} from '../types.js';
+
+export interface PlannedRouteCandidate {
+  from: string;
+  to: string;
+  mins: number;
+  eta: string;
+  dep: string;
+  walkM: number;
+  disr: string | null;
+  legs: TripLeg[];
+  legGeos: StoredLegGeo[];
+}
+
+export function cleanStopName(raw: string | undefined): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\s+Underground Station$/i, '')
+    .replace(/\s+DLR Station$/i, '')
+    .replace(/\s+Rail Station$/i, '')
+    .replace(/\s+Overground Station$/i, '')
+    .replace(/\s+Tram Stop$/i, '')
+    .replace(/\s+\(London\)$/i, '')
+    .trim();
+}
+
+export function compactPlatform(raw: string | undefined): string {
+  if (!raw) return '';
+  const s = raw.trim();
+  const dirMatch = s.match(/\b(North|South|East|West)bound\b/i);
+  const platMatch = s.match(/Platform\s+([A-Z0-9]+)/i);
+  const stopMatch = s.match(/Stop\s+([A-Z0-9]+)/i);
+  if (dirMatch && platMatch) {
+    const dirChar = dirMatch[1]![0]!.toUpperCase();
+    return `${dirChar}B ${platMatch[1]}`;
+  }
+  if (platMatch) return `P${platMatch[1]}`;
+  if (stopMatch) return `Stop ${stopMatch[1]}`;
+  if (dirMatch) return `${dirMatch[1]![0]!.toUpperCase()}B`;
+  return s.slice(0, 12);
+}
+
+export function formatHHMM(iso: string | undefined, fallbackDate = new Date()): string {
+  const d = iso ? new Date(iso) : fallbackDate;
+  if (Number.isNaN(d.getTime())) {
+    const hh = String(fallbackDate.getHours()).padStart(2, '0');
+    const mm = String(fallbackDate.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+function appendTflKey(url: URL, appKey: string): void {
+  if (appKey) {
+    url.searchParams.set('app_key', appKey);
+  }
+}
+
+interface TflStopPoint {
+  naptanId?: string;
+  id?: string;
+  commonName?: string;
+  distance?: number;
+  modes?: string[];
+  stopLetter?: string;
+}
+
+interface TflArrival {
+  lineName?: string;
+  lineId?: string;
+  modeName?: string;
+  destinationName?: string;
+  towards?: string;
+  timeToStation?: number;
+  platformName?: string;
+}
+
+export async function getTflNearby(
+  lat: number,
+  lon: number,
+  appKey: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<NearbyStop[]> {
+  const url = new URL('https://api.tfl.gov.uk/StopPoint');
+  url.searchParams.set('lat', String(round5(lat)));
+  url.searchParams.set('lon', String(round5(lon)));
+  url.searchParams.set('radius', '650');
+  url.searchParams.set(
+    'stopTypes',
+    'NaptanMetroStation,NaptanRailStation,NaptanPublicBusCoachTram',
+  );
+  url.searchParams.set('modes', 'tube,elizabeth-line,overground,dlr,bus,tram,national-rail');
+  url.searchParams.set('returnLines', 'true');
+  appendTflKey(url, appKey);
+
+  const res = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(7000) });
+  if (!res.ok) return [];
+
+  const data = (await res.json()) as { stopPoints?: TflStopPoint[] };
+  const rawStops = (data.stopPoints ?? [])
+    .filter((s) => Boolean(s.naptanId || s.id))
+    .sort((a, b) => (a.distance ?? 9999) - (b.distance ?? 9999));
+
+  // Deduplicate by cleaned name + primary mode so we get up to 6 distinct nearby stops
+  const seen = new Set<string>();
+  const picked: Array<{ id: string; name: string; mode: TransitMode; dist: number; stopLetter?: string }> = [];
+
+  for (const s of rawStops) {
+    const id = s.naptanId ?? s.id!;
+    const mode = pickPrimaryMode(s.modes ?? []);
+    const name = cleanStopName(s.commonName) || id;
+    const key = `${name.toLowerCase()}:${mode}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    picked.push({
+      id,
+      name,
+      mode,
+      dist: Math.max(0, Math.round(s.distance ?? 0)),
+      stopLetter: s.stopLetter,
+    });
+    if (picked.length >= 6) break;
+  }
+
+  // Fetch live arrivals concurrently
+  const results = await Promise.all(
+    picked.map(async (stop): Promise<NearbyStop> => {
+      const arrUrl = new URL(
+        `https://api.tfl.gov.uk/StopPoint/${encodeURIComponent(stop.id)}/Arrivals`,
+      );
+      appendTflKey(arrUrl, appKey);
+      let deps: Departure[] = [];
+      try {
+        const arrRes = await fetchImpl(arrUrl.toString(), { signal: AbortSignal.timeout(5000) });
+        if (arrRes.ok) {
+          const arrivals = (await arrRes.json()) as TflArrival[];
+          deps = arrivals
+            .filter((a) => typeof a.timeToStation === 'number')
+            .sort((a, b) => (a.timeToStation ?? 9999) - (b.timeToStation ?? 9999))
+            .slice(0, 3)
+            .map((a) => {
+              const mode = mapTflMode(a.modeName ?? stop.mode);
+              const ln = (a.lineName ?? a.lineId ?? mode).trim();
+              return {
+                ln,
+                c: getLineColor(ln, mode),
+                dir: cleanStopName(a.destinationName || a.towards || 'Service'),
+                min: Math.max(0, Math.round((a.timeToStation ?? 0) / 60)),
+                plat: compactPlatform(a.platformName || (stop.stopLetter ? `Stop ${stop.stopLetter}` : '')),
+              };
+            });
+        }
+      } catch {
+        deps = [];
+      }
+
+      return {
+        id: stop.id,
+        n: stop.name,
+        m: stop.mode,
+        dist: stop.dist,
+        deps,
+      };
+    }),
+  );
+
+  return results;
+}
+
+function pickPrimaryMode(modes: string[]): TransitMode {
+  const priority = ['tube', 'elizabeth-line', 'overground', 'dlr', 'national-rail', 'tram', 'bus'];
+  for (const p of priority) {
+    if (modes.includes(p)) return mapTflMode(p);
+  }
+  return mapTflMode(modes[0]);
+}
+
+interface TflJourneyResponse {
+  journeys?: Array<{
+    startDateTime?: string;
+    arrivalDateTime?: string;
+    duration?: number;
+    legs?: Array<{
+      duration?: number;
+      distance?: number;
+      departureTime?: string;
+      arrivalTime?: string;
+      isDisrupted?: boolean;
+      disruptions?: Array<{ description?: string; summary?: string }>;
+      mode?: { id?: string; name?: string };
+      departurePoint?: { commonName?: string; lat?: number; lon?: number; platformName?: string };
+      arrivalPoint?: { commonName?: string; lat?: number; lon?: number };
+      instruction?: {
+        summary?: string;
+        detailed?: string;
+        steps?: Array<{
+          description?: string;
+          descriptionHeading?: string;
+          latitude?: number;
+          longitude?: number;
+          distance?: number;
+        }>;
+      };
+      routeOptions?: Array<{
+        name?: string;
+        directions?: string[];
+        lineIdentifier?: { name?: string; id?: string };
+      }>;
+      path?: {
+        lineString?: string;
+        stopPoints?: Array<{ name?: string }>;
+      };
+    }>;
+  }>;
+}
+
+function parseTflLineString(raw: string | undefined): Coord[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const pts: Coord[] = [];
+    for (const pair of parsed) {
+      if (
+        Array.isArray(pair) &&
+        pair.length >= 2 &&
+        typeof pair[0] === 'number' &&
+        typeof pair[1] === 'number'
+      ) {
+        pts.push([round5(pair[0]), round5(pair[1])]);
+      }
+    }
+    return pts;
+  } catch {
+    return [];
+  }
+}
+
+export async function planTflJourney(
+  fromCoord: Coord,
+  fromLabel: string,
+  toCoord: Coord,
+  toLabel: string,
+  mode: PlanMode,
+  appKey: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PlannedRouteCandidate[]> {
+  const fromStr = `${round5(fromCoord[0])},${round5(fromCoord[1])}`;
+  const toStr = `${round5(toCoord[0])},${round5(toCoord[1])}`;
+  const url = new URL(
+    `https://api.tfl.gov.uk/Journey/JourneyResults/${encodeURIComponent(fromStr)}/to/${encodeURIComponent(toStr)}`,
+  );
+  if (mode === 'walk') {
+    url.searchParams.set('mode', 'walking');
+  } else if (mode === 'cycle') {
+    url.searchParams.set('mode', 'cycle');
+  }
+  url.searchParams.set('nationalSearch', 'true');
+  appendTflKey(url, appKey);
+
+  const res = await fetchImpl(url.toString(), { signal: AbortSignal.timeout(9000) });
+  if (!res.ok) return [];
+
+  const data = (await res.json()) as TflJourneyResponse;
+  const journeys = (data.journeys ?? []).slice(0, 3);
+  const candidates: PlannedRouteCandidate[] = [];
+
+  for (const j of journeys) {
+    const rawLegs = j.legs ?? [];
+    if (rawLegs.length === 0) continue;
+
+    let walkM = 0;
+    let firstDisr: string | null = null;
+    const legs: TripLeg[] = [];
+    const legGeos: StoredLegGeo[] = [];
+
+    for (const rl of rawLegs) {
+      const m = mapTflMode(rl.mode?.id);
+      const routeOpt = rl.routeOptions?.[0];
+      const ln =
+        m === 'walk'
+          ? 'Walk'
+          : m === 'cycle'
+            ? 'Cycle'
+            : (routeOpt?.name || routeOpt?.lineIdentifier?.name || rl.mode?.name || m).trim();
+      const c = getLineColor(ln, m);
+      const dist = Math.max(0, Math.round(rl.distance ?? 0));
+      if (m === 'walk') walkM += dist;
+
+      if (!firstDisr && (rl.isDisrupted || (rl.disruptions && rl.disruptions.length > 0))) {
+        firstDisr =
+          rl.disruptions?.[0]?.summary ||
+          rl.disruptions?.[0]?.description ||
+          'Service disruption';
+      }
+
+      const legFrom = cleanStopName(rl.departurePoint?.commonName) || fromLabel;
+      const legTo = cleanStopName(rl.arrivalPoint?.commonName) || toLabel;
+
+      const rawPoly = parseTflLineString(rl.path?.lineString);
+      const fallbackPts: Coord[] = [];
+      if (
+        typeof rl.departurePoint?.lat === 'number' &&
+        typeof rl.departurePoint?.lon === 'number'
+      ) {
+        fallbackPts.push([round5(rl.departurePoint.lat), round5(rl.departurePoint.lon)]);
+      }
+      if (typeof rl.arrivalPoint?.lat === 'number' && typeof rl.arrivalPoint?.lon === 'number') {
+        fallbackPts.push([round5(rl.arrivalPoint.lat), round5(rl.arrivalPoint.lon)]);
+      }
+      const poly = rawPoly.length >= 2 ? douglasPeucker(rawPoly, 15, 40) : fallbackPts;
+
+      const stops =
+        m === 'walk' || m === 'cycle'
+          ? []
+          : (rl.path?.stopPoints ?? [])
+              .map((sp) => cleanStopName(sp.name))
+              .filter(Boolean);
+
+      const turns: WalkTurn[] =
+        m === 'walk' || m === 'cycle'
+          ? (rl.instruction?.steps ?? [])
+              .filter(
+                (st) =>
+                  typeof st.latitude === 'number' &&
+                  typeof st.longitude === 'number' &&
+                  Boolean(st.description || st.descriptionHeading),
+              )
+              .slice(0, 12)
+              .map((st) => [
+                round5(st.latitude!),
+                round5(st.longitude!),
+                `${st.descriptionHeading ? `${st.descriptionHeading} ` : ''}${st.description ?? ''}`.trim(),
+                Math.max(0, Math.round(st.distance ?? 0)),
+              ])
+          : [];
+
+      const dir =
+        m === 'walk' || m === 'cycle'
+          ? (rl.instruction?.summary || `Walk to ${legTo}`).trim()
+          : cleanStopName(routeOpt?.directions?.[0] || rl.instruction?.summary || legTo);
+
+      legs.push({
+        m,
+        ln,
+        c,
+        mins: Math.max(1, Math.round(rl.duration ?? 1)),
+        dist,
+        from: legFrom,
+        to: legTo,
+        dep: formatHHMM(rl.departureTime),
+        arr: formatHHMM(rl.arrivalTime),
+        dir,
+        plat: compactPlatform(rl.departurePoint?.platformName),
+        stops,
+        turns,
+      });
+
+      legGeos.push({
+        m,
+        c,
+        poly,
+        start: poly[0] ?? fallbackPts[0],
+        end: poly[poly.length - 1] ?? fallbackPts[fallbackPts.length - 1],
+        fromName: legFrom,
+        toName: legTo,
+      });
+    }
+
+    candidates.push({
+      from: fromLabel,
+      to: toLabel,
+      mins: Math.max(1, Math.round(j.duration ?? legs.reduce((a, b) => a + b.mins, 0))),
+      dep: formatHHMM(j.startDateTime),
+      eta: formatHHMM(j.arrivalDateTime),
+      walkM,
+      disr: firstDisr,
+      legs,
+      legGeos,
+    });
+  }
+
+  return candidates;
+}

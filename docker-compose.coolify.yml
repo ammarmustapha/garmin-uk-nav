@@ -1,0 +1,43 @@
+services:
+  ts-uknav:
+    build:
+      context: .
+      dockerfile: Dockerfile.tailscale
+    hostname: uknav
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_SERVE_CONFIG=/config/serve.json
+      - TS_USERSPACE=true
+    volumes:
+      - ts-uknav-state:/var/lib/tailscale
+    networks:
+      - default
+      - coolify
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    network_mode: service:ts-uknav
+    depends_on:
+      - ts-uknav
+    environment:
+      - PORT=3000
+      - DATA_DIR=/data
+      - WATCH_API_TOKEN=${WATCH_API_TOKEN}
+      - TFL_APP_KEY=${TFL_APP_KEY:-}
+      - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://uknav.tailededb2.ts.net}
+    volumes:
+      - uknav-data:/data
+    restart: unless-stopped
+
+volumes:
+  ts-uknav-state:
+  uknav-data:
+
+networks:
+  coolify:
+    external: true

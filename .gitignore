@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+*.db
+*.db-shm
+*.db-wal
+data/
+watch/bin/
+*.prg
+*.iq
+*.der
+*.pem
+.DS_Store
