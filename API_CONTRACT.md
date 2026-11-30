@@ -154,13 +154,24 @@ Returns the full watch-ready compact itinerary, walking waypoints, simplified ro
 - **`nt`** (trip): the 16-hex signature for `/api/nav-tile` (`HMAC(token, "nav:" + tripId)`), because image requests can't send headers.
 - Walking geometry comes from TfL Journey Planner (transit) or OSRM foot routing (`routing.openstreetmap.de/routed-foot`, override `OSRM_FOOT_URL` / `OSRM_BIKE_URL`).
 
+### `GET /api/suggest?q=<text>&near=<lat,lon>` (Budget: ≤ 2 KB)
+Search-as-you-type for the watch keyboard (0.3.1). Fewer than 2 characters returns `{"s":[]}`.
+Returns at most 4 items: `l` is the label to show, `q` the value to pass as `to` on `/api/plan`, `k` the kind (`t` station, `p` postcode, `o` other place).
+Sources: postcodes.io autocomplete (sorted by distance from `near`), TfL stations (nearby first), Photon (OSM). Cached 10 min per query and ~1 km grid; empty answers are not cached.
+```json
+{ "s": [ { "l": "London Bridge", "q": "51.50503,-0.08624", "k": "t" }, { "l": "SE1 9SG", "q": "SE1 9SG", "k": "p" } ] }
+```
+`/api/plan` also takes `toName=<label>` (≤ 40 chars): the name the watch shows for the destination when `to` is a coordinate from a suggestion.
+
 ### `GET /api/nav-tile?lat&lon&hdg&z&w&h&ay&sw&top&trip&leg&t=<nt>` (Budget: ≤ 25 KB PNG)
 Heading-up following map for the Navigate screen. The walker sits at `(w/2, ay)` and `hdg` (degrees, 0–359) points up.
 - `z` 14–18 (default 17, ≈ 0.74 m/px in London); `w` 120–480 (454); `h` 80–480 (260); `ay` defaults to `0.75·h`.
 - `sw` / `top`: the screen width and the tile's top offset on the round screen, used to mask the corners outside the circle.
 - `leg`: highlights that leg's route (cyan for walking); other legs are drawn thin.
 - Auth: `trip` + `t=<nt>`, or `X-Api-Key`. It still renders after the trip expires (without a route).
-- Dark base: OSM tiles graded into four tones (ground, buildings, streets, major roads), then the route is drawn, the tile rotated and cropped, and quantised to ≤ 25 KB (typically 5–9 KB).
+- Dark base: OSM tiles graded into four tones (ground, buildings, streets, major roads; pedestrian, living and service streets count as streets, which are widened by 1 px), then the route is drawn without dimming the base, the tile rotated and cropped, and quantised to ≤ 25 KB (typically 5–9 KB).
+- Before the first GPS fix the watch asks for the tile centred on the start of the walk, heading along the route.
+- Request log (0.3.1): every `/api/*` request except `/api/health` is logged as `[req] GET /api/nav-tile 200 8106B 142ms ua="…"` (no query string, so no signatures or positions). Turn it off with `REQUEST_LOG=0`.
 
 ### `GET /api/reroute?from=<lat,lon>&trip=<id>&leg=<n>[&to=<lat,lon>&name=<s>&mode=walk|cycle]` (Budget: ≤ 3 KB)
 New foot route from the walker's position to the end of a **walking** leg (OSRM). Requires `X-Api-Key`.

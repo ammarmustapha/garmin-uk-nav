@@ -62,6 +62,30 @@ function readPublicFile(filename: string): string {
   throw new Error(`Public asset not found: ${filename}`);
 }
 
+/**
+ * One compact access-log line per API request, so the server log shows whether the
+ * watch's requests (e.g. /api/nav-tile images) arrive and what they return. Never
+ * logs the query string: image URLs carry the trip signature or the access key there.
+ */
+export function requestLogLine(
+  method: string,
+  pathname: string,
+  status: number,
+  bytes: number | null,
+  ms: number,
+  userAgent: string | null,
+): string {
+  const ua = (userAgent ?? '-').replace(/[^\x20-\x7e]/g, '?').slice(0, 48);
+  const size = bytes === null ? '-' : `${bytes}B`;
+  return `[req] ${method} ${pathname} ${status} ${size} ${Math.round(ms)}ms ua="${ua}"`;
+}
+
+function shouldLogRequests(): boolean {
+  const flag = process.env.REQUEST_LOG?.trim().toLowerCase();
+  if (flag === '0' || flag === 'false') return false;
+  return !process.env.VITEST && process.env.NODE_ENV !== 'test';
+}
+
 export function createApp(deps: AppDeps = {}): CreatedApp {
   const baseConfig = loadConfig();
   const config: ServerConfig = { ...baseConfig, ...deps.config };
@@ -77,6 +101,19 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     });
 
   const app = new Hono();
+
+  if (shouldLogRequests()) {
+    app.use('/api/*', async (c, next) => {
+      const t0 = performance.now();
+      await next();
+      const path = new URL(c.req.url).pathname;
+      if (path === '/api/health') return;
+      const len = c.res.headers.get('content-length');
+      console.log(
+        requestLogLine(c.req.method, path, c.res.status, len ? Number(len) : null, performance.now() - t0, c.req.header('user-agent') ?? null),
+      );
+    });
+  }
 
   // Fail-closed auth middleware for all /api/* routes (exempts /api/health, allows HMAC on /api/map-tile)
   app.use('/api/*', createAuthMiddleware(config.watchApiToken));

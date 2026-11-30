@@ -54,7 +54,7 @@ class RoutePickerView extends WatchUi.View {
         _status = _gps.hasFix ? modeLabel() : (modeLabel() + " · no GPS fix yet");
         WatchUi.requestUpdate();
         var fromStr = _gps.lat.format("%.5f") + "," + _gps.lon.format("%.5f");
-        ApiClient.planRoute(fromStr, _dest, _mode, method(:onPlanResponse));
+        ApiClient.planRoute(fromStr, _dest, _mode, _label, method(:onPlanResponse));
     }
 
     // Change mode without fetching (the menu delegate switches back to us and

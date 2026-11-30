@@ -65,6 +65,7 @@ module ApiClient {
         fromStr as String,
         toStr as String,
         mode as String,
+        toName as String?,
         cb as Method(code as Number, data as Dictionary or String or Null) as Void
     ) as Void {
         var url = Config.getBaseUrl() + "/api/plan";
@@ -73,6 +74,34 @@ module ApiClient {
             "to" => toStr,
             "mode" => mode
         };
+        // A tapped suggestion or favourite sends "lat,lon"; toName keeps its name.
+        if (toName != null && toName.length() > 0 && !toName.equals(toStr)) {
+            params["toName"] = toName;
+        }
+        Communications.makeWebRequest(
+            url,
+            params,
+            {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :headers => buildHeaders(),
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            },
+            cb
+        );
+    }
+
+    // Search-as-you-type suggestions for the keyboard (<= 2 KB): {s:[{l,q,k}]}.
+    function suggest(
+        q as String,
+        lat as Double?,
+        lon as Double?,
+        cb as Method(code as Number, data as Dictionary or String or Null) as Void
+    ) as Void {
+        var url = Config.getBaseUrl() + "/api/suggest";
+        var params = { "q" => q };
+        if (lat != null && lon != null) {
+            params["near"] = lat.format("%.4f") + "," + lon.format("%.4f");
+        }
         Communications.makeWebRequest(
             url,
             params,

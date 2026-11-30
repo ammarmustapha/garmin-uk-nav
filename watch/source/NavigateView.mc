@@ -81,6 +81,7 @@ class NavigateView extends WatchUi.View {
     private var _tileInFlight as Boolean = false;
     private var _lastTileReqMs as Number = -100000;
     private var _tileRetryAt as Number = 0;
+    private var _tileFails as Number = 0;
     private var _forceTile as Boolean = false;
     var tilesLoaded as Number = 0;
 
@@ -332,7 +333,14 @@ class NavigateView extends WatchUi.View {
     private function updateWalk(now as Number, fix as Boolean) as Void {
         var path = _path;
         var steps = _steps;
-        if (path == null || steps == null || !fix) {
+        if (path == null || steps == null) {
+            return;
+        }
+        if (!fix) {
+            // No position yet: show the streets around the start of the walk
+            // (route-up) instead of a black map, then follow once a fix arrives.
+            _frameHdg = path.bearingAt(_seg);
+            maybeFetchTile(now, path.lat0, path.lon0);
             return;
         }
         var xy = path.toXY(_gps.lat, _gps.lon);
@@ -397,7 +405,7 @@ class NavigateView extends WatchUi.View {
             _offMsg = "";
         }
 
-        maybeFetchTile(now);
+        maybeFetchTile(now, _gps.lat, _gps.lon);
     }
 
     private function updateTransit(now as Number, fix as Boolean) as Void {
@@ -614,7 +622,8 @@ class NavigateView extends WatchUi.View {
     // Following map tiles
     // ------------------------------------------------------------------
 
-    private function maybeFetchTile(now as Number) as Void {
+    // cLat/cLon: the map centre (the position, or the walk's start before a fix).
+    private function maybeFetchTile(now as Number, cLat as Double, cLon as Double) as Void {
         if (!_isWalk || !_visible || _tileInFlight || now < _tileRetryAt) {
             return;
         }
@@ -623,7 +632,7 @@ class NavigateView extends WatchUi.View {
             return;
         }
         var live = _tile != null && !_tileStatic;
-        var moved = live ? GeoMath.haversineMeters(_tileLat, _tileLon, _gps.lat, _gps.lon) : 0.0f;
+        var moved = live ? GeoMath.haversineMeters(_tileLat, _tileLon, cLat, cLon) : 0.0f;
         var turned = live ? NavLogic.headingDelta(_tileHdg, _frameHdg) : 0.0f;
         var since = now - _lastTileReqMs;
         var want = NavLogic.needNewTile(live, moved, turned, since, _tileInFlight);
@@ -638,8 +647,8 @@ class NavigateView extends WatchUi.View {
         _lastTileReqMs = now;
         // Round the heading so small wobbles reuse server-side work.
         var hdg = (Math.round(_frameHdg / 5.0f) * 5.0f).toFloat();
-        _pendLat = _gps.lat;
-        _pendLon = _gps.lon;
+        _pendLat = cLat;
+        _pendLon = cLon;
         _pendHdg = hdg;
         _pendLeg = legIndex;
         var bandH = _bandBot - _bandTop;
@@ -660,16 +669,26 @@ class NavigateView extends WatchUi.View {
 
     function onTile(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
         _tileInFlight = false;
-        if (code == 200 && data != null && _visible && _pendLeg == legIndex && _isWalk) {
-            _tile = data;
-            _tileStatic = false;
-            _tileLat = _pendLat;
-            _tileLon = _pendLon;
-            _tileHdg = _pendHdg;
-            tilesLoaded++;
-        } else if (code != 200) {
-            // Back off; keep drawing the route natively (and the saved trip map if any).
-            _tileRetryAt = System.getTimer() + 15000;
+        if (code == 200 && data != null) {
+            _tileFails = 0;
+            if (_visible && _pendLeg == legIndex && _isWalk) {
+                _tile = data;
+                _tileStatic = false;
+                _tileLat = _pendLat;
+                _tileLon = _pendLon;
+                _tileHdg = _pendHdg;
+                tilesLoaded++;
+            }
+        } else {
+            // Failed (HTTP error, timeout or an image the watch couldn't decode).
+            // Retry soon once; from the second failure the map is "offline": drop
+            // the stale heading-up tile so the route and arrow keep turning with
+            // the walker, drawn natively (over the saved trip map if there is one).
+            _tileFails++;
+            _tileRetryAt = System.getTimer() + NavLogic.tileRetryMs(_tileFails);
+            if (NavLogic.mapOffline(_tileFails) && _tile != null && !_tileStatic) {
+                _tile = null;
+            }
             if (_tile == null) {
                 useStaticTile();
             }
@@ -839,6 +858,8 @@ class NavigateView extends WatchUi.View {
             drawPill(dc, 8, _w / 2, _bandBot - 24, "Waiting for GPS", C_WARN, 0x1E293B);
         } else if (_tile == null && !ApiClient.isPhoneConnected()) {
             drawPill(dc, 8, _w / 2, _bandBot - 24, "No phone · route only", C_DIM, 0x1E293B);
+        } else if (NavLogic.mapOffline(_tileFails)) {
+            drawPill(dc, 8, _w / 2, _bandBot - 24, "Map offline", C_DIM, 0x1E293B);
         }
     }
 
@@ -916,10 +937,23 @@ class NavigateView extends WatchUi.View {
             var txt = turnField(cur, 2);
             line2 = (txt != null) ? txt : "";
         }
-        var fh = dc.getFontHeight(Graphics.FONT_SMALL);
-        var y2 = _bannerH - fh - 8;
+        // Largest font in which the whole street fits the circle, bottom-aligned
+        // in the banner; scroll (never clip) only if even XTINY is too wide.
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 1, y2, Graphics.FONT_SMALL, line2);
+        var fonts = [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>;
+        var drawn = false;
+        for (var i = 0; i < fonts.size() && !drawn; i++) {
+            var fh = dc.getFontHeight(fonts[i]);
+            var y2 = _bannerH - fh - 8;
+            if (_mq.fitsAt(dc, y2, fh, fonts[i], line2)) {
+                _mq.drawFirstFitting(dc, 1, y2, fonts[i], [line2] as Array<String>);
+                drawn = true;
+            }
+        }
+        if (!drawn) {
+            var fhx = dc.getFontHeight(Graphics.FONT_XTINY);
+            _mq.drawCentered(dc, 1, _bannerH - fhx - 8, Graphics.FONT_XTINY, line2);
+        }
     }
 
     // "Oxford Circus, then Victoria line" when the walk ends at a station.
@@ -950,8 +984,8 @@ class NavigateView extends WatchUi.View {
     private function drawBottomStrip(dc as Graphics.Dc) as Void {
         dc.setColor(C_STRIP, C_STRIP);
         dc.fillRectangle(0, _bandBot, _w, _h - _bandBot);
-        var y1 = _bandBot + 8;
-        var fh = dc.getFontHeight(Graphics.FONT_TINY);
+        var y1 = _bandBot + 4;
+        var fh = dc.getFontHeight(Graphics.FONT_TINY) - 2;
 
         // Arrival time · time left · distance left
         var rem = remaining();
@@ -961,12 +995,15 @@ class NavigateView extends WatchUi.View {
         var etaSec = ct.hour * 3600 + ct.min * 60 + secLeft;
         var etaH = (etaSec / 3600) % 24;
         var etaM = (etaSec % 3600) / 60;
-        var line1 = etaH.format("%02d") + ":" + etaM.format("%02d") + " · " + ((secLeft + 59) / 60).toString() + " min";
+        var hhmm = etaH.format("%02d") + ":" + etaM.format("%02d");
+        var line1 = hhmm + " · " + ((secLeft + 59) / 60).toString() + " min";
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 2, y1, Graphics.FONT_TINY, line1);
+        _mq.drawFirstFitting(dc, 2, y1, Graphics.FONT_TINY, [line1, hhmm] as Array<String>);
         var distTxt = GeoMath.formatDist(distLeft);
 
         var line2 = "";
+        var short2 = "";
+        var short3 = "";
         var col = C_DIM;
         var steps = _steps;
         if (_showPreview && steps != null && steps.current + 1 < _turns.size()) {
@@ -974,16 +1011,21 @@ class NavigateView extends WatchUi.View {
             var st = turnField(ni, 6);
             var txt = turnField(ni, 2);
             line2 = "Then " + ((txt != null) ? txt : ((st != null) ? st : ""));
+            if (txt != null && st != null && st.length() > 0) {
+                short2 = "Then " + st;
+            }
             col = C_ROUTE;
         } else if (legIndex + 1 < _legs.size()) {
             var next = _legs[legIndex + 1];
             var nm = (next["m"] instanceof String) ? (next["m"] as String) : "";
             if (!nm.equals("walk") && !nm.equals("cycle")) {
                 line2 = "Then " + lineName(next);
+                short3 = lineName(next);
                 var dir = (next["dir"] instanceof String) ? (next["dir"] as String) : "";
                 if (dir.length() > 0) {
                     line2 = line2 + " to " + dir;
                 }
+                short2 = line2;
                 var plat = (next["plat"] instanceof String) ? (next["plat"] as String) : "";
                 if (plat.length() > 0) {
                     line2 = line2 + " · " + plat;
@@ -994,13 +1036,25 @@ class NavigateView extends WatchUi.View {
                 }
             }
         }
+        // Longest wording that fits the narrowing circle down here: with the
+        // distance and platform, then without the distance, then without the
+        // platform; scroll only the shortest if even that is too wide.
+        var cands = [] as Array<String>;
         if (line2.length() == 0 && !_showPreview) {
-            line2 = distTxt + " left";
+            cands.add(distTxt + " left");
         } else {
-            line2 = distTxt + " · " + line2;
+            cands.add(distTxt + " · " + line2);
+            cands.add(line2);
+            if (short2.length() > 0 && !short2.equals(line2)) {
+                cands.add(short2);
+            }
+            if (short3.length() > 0) {
+                cands.add("Then " + short3);
+                cands.add(short3);
+            }
         }
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 3, y1 + fh, Graphics.FONT_XTINY, line2);
+        _mq.drawFirstFitting(dc, 3, y1 + fh, Graphics.FONT_XTINY, cands);
     }
 
     // [seconds left, metres left] for the whole trip from here.

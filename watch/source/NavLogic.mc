@@ -219,6 +219,22 @@ module NavLogic {
         return movedM >= TILE_MOVE_M || absF(headingDeltaDeg) >= TILE_TURN_DEG;
     }
 
+    // Nav-tile failures in a row: after the first, retry soon; from the second the
+    // map counts as offline (route and arrow drawn natively, "Map offline" chip)
+    // and we only retry every 15 s. A good tile resets the count.
+    const TILE_OFFLINE_FAILS = 2;
+
+    function mapOffline(fails as Number) as Boolean {
+        return fails >= TILE_OFFLINE_FAILS;
+    }
+
+    function tileRetryMs(fails as Number) as Number {
+        if (fails <= 0) {
+            return 0;
+        }
+        return mapOffline(fails) ? 15000 : 3000;
+    }
+
     // Smallest signed difference b - a between two headings in degrees, in (-180, 180].
     function headingDelta(a as Float, b as Float) as Float {
         var d = b - a;

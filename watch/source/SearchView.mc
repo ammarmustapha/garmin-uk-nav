@@ -119,6 +119,7 @@ class SearchView extends WatchUi.View {
 
     private function goToRoutes() as Void {
         _state = ST_DONE;
+        Recents.add(_pending, _pending);
         var rv = new RoutePickerView(_gps, _pending, _pending, "transit");
         // Replace this host view so Back from the results returns to the menu.
         WatchUi.switchToView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);

@@ -156,19 +156,22 @@ class JourneyView extends WatchUi.View {
         var eta = (trip["eta"] instanceof String) ? (trip["eta"] as String) : "";
         var isOffline = (trip["offline"] == true) || (gps.accuracy == Position.QUALITY_NOT_AVAILABLE);
 
-        // Top step counter & ETA
-        var topLabel = "Leg " + (legIndex + 1).toString() + "/" + _legs.size().toString();
+        // Top step counter & ETA: the longest wording that fits inside the circle
+        // at this height (the bezel used to cut "Leg" to "eg").
+        var legNo = (legIndex + 1).toString() + "/" + _legs.size().toString();
+        var topY = (h * 11) / 100;
+        var tops = [("Leg " + legNo) as String] as Array<String>;
         if (eta.length() > 0) {
-            topLabel = topLabel + " · ETA " + eta;
+            tops = ["Leg " + legNo + " · ETA " + eta, "Leg " + legNo + " · " + eta, legNo + " · " + eta] as Array<String>;
         }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 1, (h * 9) / 100, Graphics.FONT_XTINY, topLabel);
+        _mq.drawFirstFitting(dc, 1, topY, Graphics.FONT_XTINY, tops);
 
         // Coloured line badge pill
         var pillW = (w * 68) / 100;
         var pillH = (h * 13) / 100;
         var pillX = (w - pillW) / 2;
-        var pillY = (h * 18) / 100;
+        var pillY = (h * 19) / 100;
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(pillX, pillY, pillW, pillH, pillH / 2);
 
@@ -179,9 +182,13 @@ class JourneyView extends WatchUi.View {
         if (mins.length() > 0) {
             badgeText = badgeText + " · " + mins;
         }
-        var badgeH = dc.getFontHeight(Graphics.FONT_SMALL);
+        var badgeFont = Graphics.FONT_SMALL;
+        if (dc.getTextWidthInPixels(badgeText, badgeFont) > pillW - pillH) {
+            badgeFont = Graphics.FONT_TINY;
+        }
+        var badgeH = dc.getFontHeight(badgeFont);
         var badgePad = pillH / 2;
-        _mq.drawInBox(dc, 2, pillX + badgePad, pillY + (pillH - badgeH) / 2, pillW - 2 * badgePad, Graphics.FONT_SMALL, badgeText, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
+        _mq.drawInBox(dc, 2, pillX + badgePad, pillY + (pillH - badgeH) / 2, pillW - 2 * badgePad, badgeFont, badgeText, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
 
         // Primary instruction / destination stop
         var toStop = (leg["to"] instanceof String) ? (leg["to"] as String) : "";
@@ -190,9 +197,14 @@ class JourneyView extends WatchUi.View {
         var plat = (leg["plat"] instanceof String) ? (leg["plat"] as String) : "";
         var mode = (leg["m"] instanceof String) ? (leg["m"] as String) : "";
 
+        // The middle block flows down from the pill to the Start button. Each line
+        // is drawn static in the largest font that fits the circle, wrapping to two
+        // lines before it would ever scroll.
+        var startTop = (h * 70) / 100;
+        var y = pillY + pillH + 6;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         var mainTitle = mode.equals("walk") ? (dir.length() > 0 ? dir : ("Walk to " + toStop)) : ("To: " + toStop);
-        _mq.drawCentered(dc, 3, (h * 36) / 100, Graphics.FONT_SMALL, mainTitle);
+        y += _mq.drawFit(dc, 3, y, [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>, mainTitle, 2) + 2;
 
         // Departure / platform / stops count
         var detail1 = "";
@@ -206,7 +218,7 @@ class JourneyView extends WatchUi.View {
             detail1 = (detail1.length() > 0) ? (detail1 + " · " + dStr) : dStr;
         }
         dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 4, (h * 50) / 100, Graphics.FONT_TINY, detail1);
+        y += _mq.drawFit(dc, 4, y, [Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail1, 1);
 
         // Stops list summary OR next walking turn
         var detail2 = "";
@@ -226,12 +238,14 @@ class JourneyView extends WatchUi.View {
             detail2 = dir;
         }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 5, (h * 61) / 100, Graphics.FONT_XTINY, detail2);
+        var xh = dc.getFontHeight(Graphics.FONT_XTINY);
+        var lines2 = (y + 2 * xh - 4 <= startTop - 2) ? 2 : 1;
+        _mq.drawFit(dc, 5, y, [Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail2, lines2);
 
         // Main action: Start (tap it or press Select)
         var sW = (w * 46) / 100;
         var sH = (h * 12) / 100;
-        _startTop = (h * 70) / 100;
+        _startTop = startTop;
         _startBot = _startTop + sH;
         dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle((w - sW) / 2, _startTop, sW, sH, sH / 2);
@@ -239,11 +253,14 @@ class JourneyView extends WatchUi.View {
         dc.drawText(w / 2, _startTop + sH / 2, Graphics.FONT_SMALL, "Start", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
         // Bottom status / hint
-        var footer = _statusMsg.length() > 0
-            ? _statusMsg
-            : (isOffline ? "Offline · Menu: Overview" : "Menu: Overview · Save");
+        // Bottom status / hint: the longest wording that fits this low on the circle.
+        var footers = _statusMsg.length() > 0
+            ? [_statusMsg] as Array<String>
+            : (isOffline
+                ? ["Offline · Menu: Overview", "Offline · Menu", "Offline"] as Array<String>
+                : ["Menu: Overview · Save", "Menu: Overview", "Menu"] as Array<String>);
         dc.setColor(isOffline ? 0xF59E0B : 0x64748B, Graphics.COLOR_TRANSPARENT);
-        _mq.drawCentered(dc, 6, (h * 86) / 100, Graphics.FONT_XTINY, footer);
+        _mq.drawFirstFitting(dc, 6, (h * 84) / 100, Graphics.FONT_XTINY, footers);
     }
 }
 
