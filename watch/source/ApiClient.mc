@@ -161,6 +161,7 @@ module ApiClient {
         tripId as String?,
         leg as Number,
         name as String,
+        have as String,
         cb as Method(code as Number, data as Dictionary or String or Null) as Void
     ) as Void {
         var url = Config.getBaseUrl() + "/api/reroute";
@@ -168,10 +169,41 @@ module ApiClient {
             "from" => fromLat.format("%.5f") + "," + fromLon.format("%.5f"),
             "to" => toLat.format("%.5f") + "," + toLon.format("%.5f"),
             "leg" => leg.toString(),
-            "name" => name
+            "name" => name,
+            // Streets of the new route ride along, minus the cells already held.
+            "have" => have
         };
         if (tripId != null) {
             params["trip"] = tripId;
+        }
+        Communications.makeWebRequest(
+            url,
+            params,
+            {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :headers => buildHeaders(),
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            },
+            cb
+        );
+    }
+
+    // Navigate: street geometry around the trip's walking legs (from leg `leg`),
+    // or around `at` ("lat,lon") past the corridor's edge. `have` lists held cells.
+    function fetchCorridor(
+        tripId as String?,
+        leg as Number,
+        at as String?,
+        have as String,
+        cb as Method(code as Number, data as Dictionary or String or Null) as Void
+    ) as Void {
+        var url = Config.getBaseUrl() + "/api/nav-corridor";
+        var params = { "have" => have, "leg" => leg.toString() } as Dictionary;
+        if (tripId != null) {
+            params["trip"] = tripId;
+        }
+        if (at != null) {
+            params["at"] = at;
         }
         Communications.makeWebRequest(
             url,

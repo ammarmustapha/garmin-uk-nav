@@ -21,6 +21,9 @@ const SHOREDITCH: Coord = [51.5243, -0.0823];
 
 const PC_AUTOCOMPLETE: Record<string, string[]> = {
   'EC2A 4': ['EC2A 4AA', 'EC2A 4AD', 'EC2A 4BQ', 'EC2A 4EG', 'EC2A 4HJ'],
+  // Real answer for "SE1 9" (30 Nov 2026): postcodes.io ignores the space
+  'SE1 9': ['SE19 1AA', 'SE19 1AB', 'SE19 1AD', 'SE19 1AE'],
+  'SE1 9A': ['SE1 9AA', 'SE1 9AB', 'SE1 9AD'],
 };
 
 const PC_LOOKUP: Record<string, { latitude: number; longitude: number; admin_ward: string }> = {
@@ -120,6 +123,14 @@ describe('suggestPlacesUK', () => {
     expect(res.s.every((s) => s.k === 'p')).toBe(true);
     // Photon is not asked when postcodes already answer.
     expect(mock.urls.some((u) => u.includes('photon'))).toBe(false);
+  });
+
+  it('"se1 9" never suggests SE19 postcodes (postcodes.io ignores the space)', async () => {
+    const mock = createSuggestFetch();
+    const res = await suggestPlacesUK('se1 9', mock.fetchImpl, { near: OXFORD_CIRCUS });
+    expect(res.s.some((s) => s.q.startsWith('SE19'))).toBe(false);
+    const next = await suggestPlacesUK('se1 9a', mock.fetchImpl, {});
+    expect(next.s.map((s) => s.q)).toEqual(['SE1 9AA', 'SE1 9AB', 'SE1 9AD']);
   });
 
   it('postcodes without a position come back in postcodes.io order', async () => {

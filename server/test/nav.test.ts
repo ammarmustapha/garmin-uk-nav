@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp, type CreatedApp } from '../src/app.js';
 import { BYTE_BUDGETS, enforceTripBudget, jsonByteLength } from '../src/budget.js';
+import { _resetCorridorCaches, cellKey } from '../src/corridor.js';
 import { _clearStopCoordCache, clampNavParams, gradeOsmPixels, metresPerPixel } from '../src/nav.js';
 import {
   collapseStraight,
@@ -19,6 +20,7 @@ import {
   tflMod,
 } from '../src/turns.js';
 import type { PlanResponse, TripResponse, WalkTurn } from '../src/types.js';
+import { gridTile } from './mvt-encode.js';
 
 // Fixtures are trimmed copies of real responses (30 Nov 2026):
 //  - TfL Journey 51.5152,-0.1419 (Oxford Circus) -> 51.5309,-0.1236 (King's Cross): walk, Victoria line, walk
@@ -42,6 +44,8 @@ function mockFetch(): typeof fetch {
     if (url.startsWith('https://api.tfl.gov.uk/Journey/JourneyResults/')) return Response.json(tflJourney);
     if (url.startsWith('https://api.tfl.gov.uk/StopPoint/')) return Response.json(tflStops);
     if (url.startsWith('https://routing.openstreetmap.de/routed-foot/')) return Response.json(osrmFoot);
+    if (url === 'https://tiles.openfreemap.org/planet') return Response.json({ tiles: ['https://tiles.test/v1/{z}/{x}/{y}.pbf'] });
+    if (url.startsWith('https://tiles.test/v1/14/')) return new Response(gridTile());
     if (url.startsWith('https://tile.openstreetmap.org/')) {
       return new Response(new Uint8Array(osmTile), { headers: { 'Content-Type': 'image/png' } });
     }
@@ -72,6 +76,7 @@ async function setup(): Promise<CreatedApp> {
 beforeEach(async () => {
   calls.length = 0;
   _clearStopCoordCache();
+  _resetCorridorCaches();
   // An OSM-Carto-like tile: land #F2EFE9, a building, white streets and an orange main road.
   osmTile = await sharp({ create: { width: 256, height: 256, channels: 3, background: '#F2EFE9' } })
     .composite([
@@ -359,5 +364,56 @@ describe('/api/reroute', () => {
     expect((await app.request(`/api/reroute?from=51.516,-0.144&trip=${id}&leg=1`, { headers: H })).status).toBe(400);
     expect((await app.request('/api/reroute?to=51.5,-0.1', { headers: H })).status).toBe(400);
     expect((await app.request('/api/reroute?from=51.516,-0.144&to=51.5,-0.1')).status).toBe(401);
+  });
+});
+
+describe('/api/nav-corridor', () => {
+  type Page = { z: number; c: Array<[number, number, string]>; more: number; miss?: number };
+
+  it('sends the streets around the walking legs once, in pages, and only what the watch lacks', async () => {
+    const { app } = await setup();
+    const { id } = await planTrip(app);
+    const have: string[] = [];
+    let pages = 0;
+    let more = 1;
+    while (more && pages < 10) {
+      const res = await app.request(`/api/nav-corridor?trip=${id}&have=${have.join(',')}`, { headers: H });
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(Buffer.byteLength(text)).toBeLessThanOrEqual(BYTE_BUDGETS.corridorPage + 1024);
+      const page = JSON.parse(text) as Page;
+      expect(page.z).toBe(17);
+      for (const [x, y, enc] of page.c) {
+        expect(have).not.toContain(cellKey(x, y));
+        expect(typeof enc).toBe('string');
+        have.push(cellKey(x, y));
+      }
+      more = page.more;
+      pages++;
+    }
+    expect(more).toBe(0);
+    expect(have.length).toBeGreaterThan(5);
+    // Holding everything: an empty page
+    const done = (await (await app.request(`/api/nav-corridor?trip=${id}&have=${have.join(',')}`, { headers: H })).json()) as Page;
+    expect(done.c.length).toBe(0);
+    expect(done.more).toBe(0);
+    // Past the corridor's edge: the cells around a point
+    const at = (await (await app.request('/api/nav-corridor?at=51.52,-0.15', { headers: H })).json()) as Page;
+    expect(at.c.length).toBeGreaterThan(3);
+    expect((await app.request('/api/nav-corridor?trip=nope', { headers: H })).status).toBe(404);
+    expect((await app.request(`/api/nav-corridor?trip=${id}`)).status).toBe(401);
+  });
+
+  it('a reroute carries the new route\'s streets the watch lacks', async () => {
+    const { app } = await setup();
+    const { id } = await planTrip(app);
+    const plain = (await (await app.request(`/api/reroute?from=51.5160,-0.1440&trip=${id}&leg=0`, { headers: H })).json()) as { cor?: Page };
+    expect(plain.cor).toBeUndefined();
+    const first = (await (await app.request(`/api/reroute?from=51.5160,-0.1440&trip=${id}&leg=0&have=`, { headers: H })).json()) as { cor: Page; p: number[] };
+    expect(first.cor.c.length).toBeGreaterThan(0);
+    expect(first.p.length).toBeGreaterThan(3);
+    const held = first.cor.c.map(([x, y]) => cellKey(x, y)).join(',');
+    const second = (await (await app.request(`/api/reroute?from=51.5160,-0.1440&trip=${id}&leg=0&have=${held}`, { headers: H })).json()) as { cor: Page };
+    expect(second.cor.c.some(([x, y]) => held.includes(cellKey(x, y)))).toBe(false);
   });
 });

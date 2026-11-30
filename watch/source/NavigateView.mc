@@ -85,6 +85,54 @@ class NavigateView extends WatchUi.View {
     private var _forceTile as Boolean = false;
     var tilesLoaded as Number = 0;
 
+    // Corridor street map (vector, held on the watch: no requests while on route)
+    var corridor as CorridorMap = new CorridorMap();
+    // Street names on the map (0.3.2)
+    var labels as StreetLabels = new StreetLabels();
+    private var _pathVer as Number = 0;
+    private var _labDrawn as Number = 0;
+    // The view of the last frame, for placing labels from the timer
+    private var _labKey as String = "";
+    private var _labX as Double = 0.0d;
+    private var _labY as Double = 0.0d;
+    private var _labH as Float = 0.0f;
+    private var _labView as Boolean = false;
+    // Walking layout (0.3.2): full-screen map, guidance chip at the top, a note
+    // chip under it, a slim translucent strip at the bottom.
+    private var _stripTop as Number = 363;
+    private var _chipCy as Number = 60;
+    private var _chipH as Number = 50;
+    private var _noteCy as Number = 106;
+    const COR_NONE = 0;
+    const COR_LOADING = 1;
+    const COR_READY = 2;
+    const COR_FAILED = 3;
+    var corState as Number = 0;
+    private var _corInFlight as Boolean = false;
+    private var _corPages as Number = 0;
+    private var _corFails as Number = 0;
+    private var _corRetryAt as Number = 0;
+    private var _edgeReqMs as Number = -100000;
+    private var _edgeFetch as Boolean = false;
+    private var _offCorridor as Boolean = false;
+
+    // Off route without a connection: guide back to the nearest point of the route
+    private var _backLat as Double = 0.0d;
+    private var _backLon as Double = 0.0d;
+    private var _backDist as Float = -1.0f;
+    private var _rerouteOffline as Boolean = false;
+    private var _wasConnected as Boolean = true;
+
+    // Smooth position: displayed position/heading, animated between 1 Hz fixes
+    private var _dispLat as Double = 0.0d;
+    private var _dispLon as Double = 0.0d;
+    private var _dispHdg as Float = 0.0f;
+    private var _dispInit as Boolean = false;
+    private var _animating as Boolean = false;
+    private var _tick as Number = 0;
+    const TICK_MS = 250;
+    private var _drawHdg as Float = 0.0f;
+
     private var _visible as Boolean = false;
     private var _timer as Timer.Timer? = null;
     private var _mq as Marquee = new Marquee();
@@ -115,10 +163,25 @@ class NavigateView extends WatchUi.View {
         _w = dc.getWidth();
         _h = dc.getHeight();
         _bannerH = (_h * 36) / 100;
-        _bandTop = _bannerH;
-        _bandBot = (_h * 76) / 100;
+        // The map fills the screen; the chips and the strip float over it.
+        _bandTop = 0;
+        _bandBot = _h;
+        _stripTop = (_h * 77) / 100;
+        _chipH = (_h * 11) / 100;
+        _chipCy = (_h * 13) / 100 + _chipH / 2 - 4;
+        _noteCy = _chipCy + _chipH / 2 + 8 + dc.getFontHeight(Graphics.FONT_XTINY) / 2 + 4;
         _ax = _w / 2;
-        _ay = _bandTop + ((_bandBot - _bandTop) * 78) / 100;
+        _ay = (_h * 65) / 100;
+        labels.setup(dc);
+        // Labels stay clear of the guidance chip, the note slot and the strip.
+        var fx = dc.getFontHeight(Graphics.FONT_XTINY) + 8;
+        labels.avoid = [
+            [_w / 2 - 110, _chipCy - _chipH / 2, _w / 2 + 110, _chipCy + _chipH / 2],
+            [_w / 2 - 120, _noteCy - fx / 2, _w / 2 + 120, _noteCy + fx / 2],
+            [0, _stripTop, _w, _h]
+        ] as Array<Array<Number>>;
+        labels.meX = _ax;
+        labels.meY = _ay;
     }
 
     function onShow() as Void {
@@ -129,9 +192,11 @@ class NavigateView extends WatchUi.View {
         _gps.setListener(method(:onGps));
         _gps.hold();
         var t = new Timer.Timer();
-        t.start(method(:onTick), 1000, true);
+        t.start(method(:onTick), TICK_MS, true);
         _timer = t;
         _forceTile = true;
+        _wasConnected = ApiClient.isPhoneConnected();
+        startCorridor();
         update();
         WatchUi.requestUpdate();
     }
@@ -157,11 +222,78 @@ class NavigateView extends WatchUi.View {
         }
     }
 
+    // 4 Hz: animate the map between fixes while moving; the guidance logic and
+    // a plain redraw run once a second. Nothing is redrawn at 4 Hz when still.
     function onTick() as Void {
-        if (_visible) {
+        if (!_visible) {
+            return;
+        }
+        _tick++;
+        var moved = animate();
+        var decoding = corridor.decodePending(2, _labX, _labY) > 0;
+        if (decoding) {
+            moved = true;
+        } else if (_tick % 4 == 2 && _isWalk && _labView && labels.stale(_labX, _labY, _labH, _labKey)) {
+            // Street names: chosen here, in their own callback, never in a frame.
+            var pt0 = System.getTimer();
+            labels.place(labelCandidates(), _labX, _labY, _labH, _ax, _ay, _labKey);
+            if (Perf.ON) {
+                Perf.ev("place ms=" + (System.getTimer() - pt0) + " n=" + labels.size() + " " + labels.txt.toString());
+            }
+            moved = true;
+        }
+        if (_tick % 4 == 0) {
             update();
             WatchUi.requestUpdate();
+        } else if (moved) {
+            WatchUi.requestUpdate();
         }
+    }
+
+    // Move the displayed position toward where the walker is now (last fix
+    // dead-reckoned by speed and heading, at most 2 s ahead). Returns true if
+    // the frame changed enough to redraw.
+    private function animate() as Boolean {
+        var now = System.getTimer();
+        if (!_gps.hasGoodFix(now)) {
+            return false;
+        }
+        var tLat = _gps.lat;
+        var tLon = _gps.lon;
+        var sp = _gps.speed;
+        if (sp > 0.5f && sp < 4.0f) {
+            var dt = (now - _gps.lastFixMs) / 1000.0f;
+            if (dt > 2.0f) { dt = 2.0f; }
+            var dir = _frameHdg * Math.PI / 180.0f;
+            var d = sp * dt;
+            tLat += (d * Math.cos(dir) / NavLogic.M_PER_DEG_LAT).toDouble();
+            tLon += (d * Math.sin(dir) / (NavLogic.M_PER_DEG_LAT * Math.cos(_gps.lat * Math.PI / 180.0d))).toDouble();
+        }
+        if (!_dispInit) {
+            _dispLat = tLat;
+            _dispLon = tLon;
+            _dispHdg = _frameHdg;
+            _dispInit = true;
+            return true;
+        }
+        var nLat = _dispLat + (tLat - _dispLat) * 0.6d;
+        var nLon = _dispLon + (tLon - _dispLon) * 0.6d;
+        var dh = NavLogic.headingDelta(_dispHdg, _frameHdg);
+        var nHdg = _dispHdg + dh * 0.5f;
+        if (nHdg < 0.0f) { nHdg += 360.0f; }
+        if (nHdg >= 360.0f) { nHdg -= 360.0f; }
+        var stepM = GeoMath.haversineMeters(_dispLat, _dispLon, nLat, nLon);
+        var changed = stepM > 0.25f || NavLogic.absF(dh) > 1.0f;
+        if (stepM > 60.0f) {
+            // A jump (new leg, reroute, first fix after a gap): no slide across town.
+            nLat = tLat;
+            nLon = tLon;
+        }
+        _dispLat = nLat;
+        _dispLon = nLon;
+        _dispHdg = nHdg;
+        _animating = changed;
+        return changed;
     }
 
     // ------------------------------------------------------------------
@@ -195,6 +327,8 @@ class NavigateView extends WatchUi.View {
         _tile = null;
         _tileStatic = false;
         _legStartMs = System.getTimer();
+        _pathVer++;
+        labels.clear();
 
         var leg = currentLeg();
         if (leg == null) {
@@ -340,6 +474,7 @@ class NavigateView extends WatchUi.View {
             // No position yet: show the streets around the start of the walk
             // (route-up) instead of a black map, then follow once a fix arrives.
             _frameHdg = path.bearingAt(_seg);
+            _dispHdg = _frameHdg;
             maybeFetchTile(now, path.lat0, path.lon0);
             return;
         }
@@ -395,16 +530,31 @@ class NavigateView extends WatchUi.View {
             _userHdg = moving ? gpsHdg : _frameHdg;
         }
 
-        // Off route
+        // Off route: only after a clear distance plus a dwell (NavLogic), so GPS
+        // jitter never fires a reroute. No connection: "Back to route" to the
+        // nearest point of the route, and retry as soon as the phone is back.
         _offSince = NavLogic.offRouteSince(_perp, _gps.accuracyMeters(), _offSince, now);
+        var connected = ApiClient.isPhoneConnected();
         if (NavLogic.isOffRoute(_offSince, now)) {
-            if (!_rerouting && (now - _lastRerouteMs) > 20000) {
+            var back = path.pointAt(_along);
+            _backLat = back[0];
+            _backLon = back[1];
+            _backDist = _perp;
+            var wait = _rerouteOffline ? NavLogic.REROUTE_RETRY_MS : NavLogic.REROUTE_GAP_MS;
+            if (connected && !_wasConnected) {
+                wait = 0; // connection just came back
+            }
+            if (!_rerouting && (now - _lastRerouteMs) >= wait) {
                 startReroute(now);
             }
         } else if (_offSince < 0) {
             _offMsg = "";
+            _rerouteOffline = false;
+            _backDist = -1.0f;
         }
+        _wasConnected = connected;
 
+        checkCorridorEdge(now);
         maybeFetchTile(now, _gps.lat, _gps.lon);
     }
 
@@ -586,22 +736,36 @@ class NavigateView extends WatchUi.View {
             return;
         }
         if (!ApiClient.isPhoneConnected()) {
-            _offMsg = "Off route · no phone";
+            _rerouteOffline = true;
             _lastRerouteMs = now;
             return;
         }
         _rerouting = true;
         _lastRerouteMs = now;
-        ApiClient.reroute(_gps.lat, _gps.lon, end[0], end[1], _tripId, legIndex, legTo(), method(:onReroute));
+        Perf.ev("req reroute");
+        ApiClient.reroute(_gps.lat, _gps.lon, end[0], end[1], _tripId, legIndex, legTo(), corridor.haveParam(), method(:onReroute));
         WatchUi.requestUpdate();
     }
 
     function onReroute(code as Number, data as Dictionary or String or Null) as Void {
+        Perf.ev("resp reroute " + code);
         _rerouting = false;
         _lastRerouteMs = System.getTimer();
         var leg = currentLeg();
         if (code == 200 && data instanceof Dictionary && leg != null && _isWalk) {
             var d = data as Dictionary;
+            _rerouteOffline = false;
+            // The new route's streets came with it: the map is right at once.
+            var cor = d["cor"];
+            if (cor instanceof Dictionary) {
+                corridor.addPage(cor as Dictionary);
+                if (corridor.size() > 0 && corState != COR_READY) {
+                    corState = COR_READY;
+                }
+                if ((cor as Dictionary)["more"] == 1) {
+                    fetchCorridorPage(null);
+                }
+            }
             if (d["turns"] instanceof Array && d["p"] instanceof Array) {
                 leg["turns"] = d["turns"];
                 leg["p"] = d["p"];
@@ -612,6 +776,9 @@ class NavigateView extends WatchUi.View {
                 alert(1);
                 update();
             }
+        } else if (code < 0 || code == 404 || code >= 500) {
+            // No connection (or no server): guide back to the route, retry later.
+            _rerouteOffline = true;
         } else {
             _offMsg = "Off route";
         }
@@ -619,12 +786,110 @@ class NavigateView extends WatchUi.View {
     }
 
     // ------------------------------------------------------------------
+    // Corridor street map
+    // ------------------------------------------------------------------
+
+    private function startCorridor() as Void {
+        if (corState == COR_READY || _corInFlight || _tripId == null) {
+            return;
+        }
+        corState = COR_LOADING;
+        _corPages = 0;
+        fetchCorridorPage(null);
+    }
+
+    // One page of the trip corridor (at == null) or of the cells around `at`.
+    private function fetchCorridorPage(at as String?) as Void {
+        if (_corInFlight || !ApiClient.isPhoneConnected()) {
+            if (corridor.size() == 0 && corState == COR_LOADING) {
+                corState = COR_FAILED;
+            }
+            return;
+        }
+        _corInFlight = true;
+        _edgeFetch = at != null;
+        Perf.ev(at != null ? "req nav-corridor at" : "req nav-corridor");
+        ApiClient.fetchCorridor(_tripId, legIndex, at, corridor.haveParam(), method(:onCorridor));
+    }
+
+    function onCorridor(code as Number, data as Dictionary or String or Null) as Void {
+        Perf.ev("resp nav-corridor " + code);
+        _corInFlight = false;
+        var wasEdge = _edgeFetch;
+        _edgeFetch = false;
+        if (code == 200 && data instanceof Dictionary) {
+            _corFails = 0;
+            var d = data as Dictionary;
+            corridor.addPage(d);
+            _corPages++;
+            if (d["more"] == 1 && _corPages < 16) {
+                fetchCorridorPage(null);
+            } else if (corridor.size() > 0) {
+                corState = COR_READY;
+                // The corridor replaces the raster tiles.
+                if (!_tileStatic) {
+                    _tile = null;
+                }
+            } else if (!wasEdge) {
+                corState = COR_FAILED;
+            }
+        } else {
+            _corFails++;
+            _corRetryAt = System.getTimer() + (_corFails < 3 ? 5000 : 30000);
+            if (corridor.size() == 0) {
+                corState = COR_FAILED; // raster tiles until a retry works
+            }
+        }
+        WatchUi.requestUpdate();
+    }
+
+    // Past (or about to pass) the edge of the held streets: fetch the cells
+    // around the walker. Rare by design; the route line and arrow carry on
+    // over whatever is held meanwhile, with an "Updating map" note.
+    private function checkCorridorEdge(now as Number) as Void {
+        if (corState == COR_FAILED && !_corInFlight && now >= _corRetryAt && _corFails < 6) {
+            corState = COR_LOADING;
+            _corPages = 0;
+            fetchCorridorPage(null);
+            return;
+        }
+        if (corridor.size() == 0) {
+            _offCorridor = false;
+            return;
+        }
+        var wx = Corridor.worldX(_gps.lon);
+        var wy = Corridor.worldY(_gps.lat);
+        _offCorridor = !corridor.covers(wx, wy);
+        var near = _offCorridor || corridor.nearEdge(wx, wy, NavLogic.EDGE_PX);
+        if (near && !_corInFlight && !_rerouting && (now - _edgeReqMs) >= NavLogic.EDGE_GAP_MS) {
+            _edgeReqMs = now;
+            fetchCorridorPage(_gps.lat.format("%.5f") + "," + _gps.lon.format("%.5f"));
+        }
+    }
+
+    // The small note over the map while streets are being fetched.
+    function mapNote() as String? {
+        if (_rerouting || (_edgeFetch && _corInFlight) || (_offCorridor && corridor.size() > 0)) {
+            return "Updating map";
+        }
+        if (corState == COR_LOADING && corridor.size() == 0) {
+            return "Loading map";
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
     // Following map tiles
     // ------------------------------------------------------------------
 
     // cLat/cLon: the map centre (the position, or the walk's start before a fix).
+    // Fallback only: used when the corridor could not be downloaded, refreshed
+    // by distance (never by heading).
     private function maybeFetchTile(now as Number, cLat as Double, cLon as Double) as Void {
         if (!_isWalk || !_visible || _tileInFlight || now < _tileRetryAt) {
+            return;
+        }
+        if (corridor.size() > 0 || corState == COR_LOADING || corState == COR_NONE) {
             return;
         }
         if (!ApiClient.isPhoneConnected()) {
@@ -633,7 +898,7 @@ class NavigateView extends WatchUi.View {
         }
         var live = _tile != null && !_tileStatic;
         var moved = live ? GeoMath.haversineMeters(_tileLat, _tileLon, cLat, cLon) : 0.0f;
-        var turned = live ? NavLogic.headingDelta(_tileHdg, _frameHdg) : 0.0f;
+        var turned = 0.0f; // 0.3.2: a heading change never fetches a map
         var since = now - _lastTileReqMs;
         var want = NavLogic.needNewTile(live, moved, turned, since, _tileInFlight);
         if (_forceTile && since >= 3000) {
@@ -664,10 +929,12 @@ class NavigateView extends WatchUi.View {
             "top" => _bandTop.toString(),
             "leg" => legIndex.toString()
         };
+        Perf.ev("req nav-tile");
         ApiClient.fetchNavTile(params, _tripId, _navSig, _w, bandH, method(:onTile));
     }
 
     function onTile(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+        Perf.ev("resp nav-tile " + code);
         _tileInFlight = false;
         if (code == 200 && data != null) {
             _tileFails = 0;
@@ -729,6 +996,16 @@ class NavigateView extends WatchUi.View {
     // ------------------------------------------------------------------
 
     function onUpdate(dc as Graphics.Dc) as Void {
+        var perfT0 = System.getTimer();
+        onUpdateInner(dc);
+        if (Perf.ON) {
+            Perf.frame(perfT0, NavLogic.absF(NavLogic.headingDelta(_drawHdg, _frameHdg)).toNumber(),
+                (_isWalk ? "walk" : "transit") + " tile=" + (_tile == null ? "none" : (_tileStatic ? "static" : "live")) +
+                " cor=" + corridor.size() + " lab=" + _labDrawn);
+        }
+    }
+
+    private function onUpdateInner(dc as Graphics.Dc) as Void {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
         if (_legs.size() == 0) {
@@ -748,7 +1025,7 @@ class NavigateView extends WatchUi.View {
             drawTransit(dc);
         }
         if (_flash.length() > 0 && System.getTimer() < _flashUntil) {
-            var fy = _isWalk ? _bandTop + 26 : (_h * 80) / 100;
+            var fy = _isWalk ? _noteCy : (_h * 80) / 100;
             drawPill(dc, 7, _w / 2, fy, _flash, Graphics.COLOR_WHITE, 0x1E293B);
         }
     }
@@ -783,22 +1060,35 @@ class NavigateView extends WatchUi.View {
         var cLat = _gps.lat;
         var cLon = _gps.lon;
         var path = _path;
+        if (fix && _dispInit) {
+            // The animated position (smooth between 1 Hz fixes).
+            cLat = _dispLat;
+            cLon = _dispLon;
+        }
         if (!fix && path != null) {
             // No position yet: show the route from its start.
             cLat = path.lat0;
             cLon = path.lon0;
         }
-        var hdg = _frameHdg;
-        if (_tile != null) {
+        var hdg = _dispInit ? _dispHdg : _frameHdg;
+        if (!fix) {
+            hdg = _frameHdg;
+        }
+        var vector = corridor.size() > 0;
+        if (!vector && _tile != null) {
             hdg = _tileStatic ? 0.0f : _tileHdg;
         }
+        _drawHdg = hdg;
         var mpp = framePixelScale(cLat);
 
-        dc.setClip(0, _bandTop, _w, _bandBot - _bandTop);
 
-        // Base map
-        var tile = _tile;
-        if (tile != null) {
+        // Base map: the corridor streets (vector, rotated every frame), else a raster tile
+        var tile = vector ? null : _tile;
+        if (vector) {
+            // Cull to the visible circle (plus the width of a road)
+            var vr = (_w < _h ? _w : _h) / 2;
+            corridor.draw(dc, Corridor.worldX(cLon), Corridor.worldY(cLat), hdg, _ax, _ay, _w / 2, _h / 2, vr + 6);
+        } else if (tile != null) {
             if (_tileStatic) {
                 var bb = _tileBbox as Array<Numeric>;
                 var pt = GeoMath.projectToTile(cLat, cLon, bb, _w, _h);
@@ -847,20 +1137,196 @@ class NavigateView extends WatchUi.View {
             }
         }
 
+        // Off route without a connection: dashed line back to the route
+        if (fix && _rerouteOffline && _backDist > 0.0f) {
+            var bp = toScreen(_backLat, _backLon, cLat, cLon, hdg, mpp);
+            dc.setColor(C_WARN, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(4);
+            var dxl = bp[0] - _ax;
+            var dyl = bp[1] - _ay;
+            var len = Math.sqrt(dxl * dxl + dyl * dyl).toFloat();
+            var dashes = (len / 14.0f).toNumber();
+            for (var q2 = 0; q2 < dashes; q2 += 2) {
+                var f0 = q2 / dashes.toFloat();
+                var f1 = (q2 + 1) / dashes.toFloat();
+                dc.drawLine(_ax + (dxl * f0).toNumber(), _ay + (dyl * f0).toNumber(), _ax + (dxl * f1).toNumber(), _ay + (dyl * f1).toNumber());
+            }
+            dc.fillCircle(bp[0], bp[1], 6);
+            dc.setPenWidth(1);
+        }
+
+        // Street names (placed only when the view moved or turned enough)
+        var cwx = Corridor.worldX(cLon);
+        var cwy = Corridor.worldY(cLat);
+        var steps2 = _steps;
+        _labKey = legIndex.toString() + "/" + _pathVer + "/" + ((steps2 != null) ? steps2.current : -1) + "/" + corridor.names.size();
+        _labX = cwx;
+        _labY = cwy;
+        _labH = hdg;
+        _labView = true;
+        labels.measure(dc);
+        _labDrawn = labels.draw(dc, cwx, cwy, hdg, _ax, _ay);
+
         // Walker arrow, fixed in the lower middle
         if (fix) {
             drawMe(dc, _ax, _ay, _userHdg - hdg, true);
         }
-        dc.clearClip();
+    }
 
-        // Map status
-        if (!fix) {
-            drawPill(dc, 8, _w / 2, _bandBot - 24, "Waiting for GPS", C_WARN, 0x1E293B);
-        } else if (_tile == null && !ApiClient.isPhoneConnected()) {
-            drawPill(dc, 8, _w / 2, _bandBot - 24, "No phone · route only", C_DIM, 0x1E293B);
-        } else if (NavLogic.mapOffline(_tileFails)) {
-            drawPill(dc, 8, _w / 2, _bandBot - 24, "Map offline", C_DIM, 0x1E293B);
+    // Street-name candidates, most useful first:
+    //   the street of the next turn (at the turn), the street he is on (just
+    //   ahead, beside the route), then up to two named streets crossing the
+    //   visible route ahead. Each: [text, wx, wy, ux, uy, color, mode].
+    private function labelCandidates() as Array<Array> {
+        var out = [] as Array<Array>;
+        var path = _path;
+        var steps = _steps;
+        if (path == null || steps == null || path.size() < 2) {
+            return out;
         }
+        var cur = steps.current;
+        var skip = [] as Array<String>;
+        // a) next turn: the route's street name, or the named street the
+        // route takes after the turn on the map when the route has none
+        var typ = turnField(cur, 4);
+        if (cur < _turns.size() && cur < steps.stepAlong.size() && !"arr".equals(typ)) {
+            var ta = steps.stepAlong[cur];
+            var dir = worldDir(path, ta + 2.0f, ta + 30.0f);
+            var turnName = labelStreet(cur);
+            if (dir != null && (turnName == null || turnName.length() == 0)) {
+                var q = path.pointAt(ta + 15.0f);
+                var g = corridor.nameNear(Corridor.worldX(q[1]), Corridor.worldY(q[0]), dir[0], dir[1], 20.0d);
+                turnName = (g >= 0) ? corridor.names[g] : null;
+            }
+            if (dir != null && turnName != null && turnName.length() > 0 && !"Station entrance".equals(turnName)) {
+                var t = _turns[cur] as Array;
+                out.add([turnName, Corridor.worldX((t[1] as Numeric).toDouble()), Corridor.worldY((t[0] as Numeric).toDouble()),
+                    dir[0], dir[1], 0x9BEFFB, 2]);
+                skip.add(turnName);
+            }
+        }
+        // b) the street he is on
+        var onName = labelStreet(cur > 0 ? cur - 1 : 0);
+        var limit = (cur < steps.stepAlong.size()) ? steps.stepAlong[cur] - 30.0f : path.total;
+        var at = _along + 45.0f;
+        if (at > limit) {
+            at = (_along + limit) / 2.0f;
+        }
+        if (at > _along + 12.0f) {
+            var dir2 = worldDir(path, at - 6.0f, at + 6.0f);
+            if (dir2 != null) {
+                var p = path.pointAt(at);
+                var px = Corridor.worldX(p[1]);
+                var py = Corridor.worldY(p[0]);
+                if (onName == null || onName.length() == 0) {
+                    var g2 = corridor.nameNear(px, py, dir2[0], dir2[1], 20.0d);
+                    onName = (g2 >= 0) ? corridor.names[g2] : null;
+                }
+                if (onName != null && onName.length() > 0 && skip.indexOf(onName) < 0 && !"Station entrance".equals(onName)) {
+                    out.add([onName, px, py, dir2[0], dir2[1], 0xE2E8F0, 0]);
+                    skip.add(onName);
+                }
+            }
+        }
+        // c) crossing streets on the visible route ahead (~220 m)
+        if (corridor.names.size() > 0) {
+            var rx = [] as Array<Double>;
+            var ry = [] as Array<Double>;
+            var a0 = _along;
+            var a1 = _along + 220.0f;
+            var p0 = path.pointAt(a0);
+            rx.add(Corridor.worldX(p0[1]));
+            ry.add(Corridor.worldY(p0[0]));
+            for (var i = 0; i < path.size(); i++) {
+                if (path.cum[i] > a0 && path.cum[i] < a1) {
+                    var lat = path.lat0 + (path.ys[i] / NavLogic.M_PER_DEG_LAT).toDouble();
+                    var lon = path.lon0 + (path.xs[i] / path.kx).toDouble();
+                    rx.add(Corridor.worldX(lon));
+                    ry.add(Corridor.worldY(lat));
+                }
+            }
+            var p1 = path.pointAt(a1);
+            rx.add(Corridor.worldX(p1[1]));
+            ry.add(Corridor.worldY(p1[0]));
+            var hits = corridor.crossings(rx, ry, skip, 2);
+            for (var h = 0; h < hits.size(); h++) {
+                var hit = hits[h];
+                out.add([corridor.names[hit[0] as Number], hit[1], hit[2], hit[3], hit[4], 0xCBD5E1, 1]);
+            }
+        }
+        return out;
+    }
+
+    // A street name for a map label: the route sometimes joins two names
+    // ("Lambeth Palace Rd/Westmi…", cut at 24 characters); keep the first.
+    private function labelStreet(i as Number) as String? {
+        var n = turnField(i, 6);
+        if (n == null) {
+            return null;
+        }
+        var k = n.find("/");
+        return (k != null && k > 0) ? n.substring(0, k) : n;
+    }
+
+    // Unit direction (world px) of the route from `a` to `b` metres along it.
+    private function worldDir(path as NavPath, a as Float, b as Float) as Array<Double>? {
+        if (b > path.total) {
+            b = path.total;
+            a = b - 28.0f;
+        }
+        if (a < 0.0f) {
+            a = 0.0f;
+        }
+        var p = path.pointAt(a);
+        var q = path.pointAt(b);
+        var dx = Corridor.worldX(q[1]) - Corridor.worldX(p[1]);
+        var dy = Corridor.worldY(q[0]) - Corridor.worldY(p[0]);
+        var len = Math.sqrt(dx * dx + dy * dy);
+        if (len < 2.0d) {
+            return null;
+        }
+        return [dx / len, dy / len] as Array<Double>;
+    }
+
+    // The note chip under the guidance chip: one at a time, most urgent first.
+    private function walkNote() as Array? {
+        var fix = _gps.hasGoodFix(System.getTimer());
+        var backMode = _rerouteOffline && _backDist > 0.0f && !_rerouting;
+        if (_rerouting) {
+            return ["Rerouting...", C_WARN];
+        }
+        if (backMode) {
+            return ["Back to route", C_WARN];
+        }
+        if (_offMsg.length() > 0) {
+            return [_offMsg, C_WARN];
+        }
+        if (!fix) {
+            return ["Waiting for GPS", C_WARN];
+        }
+        var note = mapNote();
+        if (note != null) {
+            return [note, C_DIM];
+        }
+        var steps = _steps;
+        var cur = (steps != null) ? steps.current : 0;
+        var typ = turnField(cur, 4);
+        var mod = turnField(cur, 5);
+        var kind = NavLogic.arrowFor(typ != null ? typ : "turn", mod);
+        if (kind == NavLogic.ARROW_ARRIVE) {
+            return [arriveText(), C_ROUTE];
+        }
+        if ("Station entrance".equals(turnField(cur, 6))) {
+            return ["Enter the station", C_ROUTE];
+        }
+        if (corridor.size() == 0) {
+            if (_tile == null && !ApiClient.isPhoneConnected()) {
+                return ["No phone · route only", C_DIM];
+            } else if (NavLogic.mapOffline(_tileFails)) {
+                return ["Map offline", C_DIM];
+            }
+        }
+        return null;
     }
 
     private function drawMe(dc as Graphics.Dc, x as Number, y as Number, relDeg as Float, good as Boolean) as Void {
@@ -885,74 +1351,54 @@ class NavigateView extends WatchUi.View {
         dc.fillPolygon(inner);
     }
 
+    // Guidance (0.3.2): a compact chip at the top with the turn arrow and the
+    // distance; the street name is on the map. Notes go in a small chip below.
     private function drawWalkBanner(dc as Graphics.Dc) as Void {
-        dc.setColor(C_BANNER, C_BANNER);
-        dc.fillRectangle(0, 0, _w, _bannerH);
-        dc.setColor(C_ROUTE, Graphics.COLOR_TRANSPARENT);
-        dc.fillRectangle(0, _bannerH - 3, _w, 3);
-
         var steps = _steps;
         var cur = (steps != null) ? steps.current : 0;
         var typ = turnField(cur, 4);
         var mod = turnField(cur, 5);
-        var street = turnField(cur, 6);
         if (typ == null) {
-            // Turn from an older server: no type, use the text.
             typ = "turn";
-            street = turnField(cur, 2);
         }
         var kind = NavLogic.arrowFor(typ, mod);
+        var backMode = _rerouteOffline && _backDist > 0.0f && !_rerouting;
 
-        // Row 1: arrow + distance, centred as a pair; row 2: street, full width.
-        var iconCx = (_w * 33) / 100;
-        var iconCy = (_bannerH * 42) / 100;
-        var iconS = (_bannerH * 19) / 100;
-        drawManeuver(dc, kind, NavLogic.angleForMod(mod), iconCx, iconCy, iconS, Graphics.COLOR_WHITE);
-
-        var textX = (_w * 46) / 100;
         var distText = "--";
         if (_rerouting) {
             distText = "...";
+        } else if (backMode) {
+            distText = NavLogic.formatTurnDist(_backDist);
         } else if (_distToTurn >= 0.0f && _gps.hasGoodFix(System.getTimer())) {
             distText = NavLogic.formatTurnDist(_distToTurn);
         }
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(textX, iconCy, Graphics.FONT_LARGE, distText, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-
-        var line2 = "";
-        var col = C_ROUTE;
-        if (_rerouting) {
-            line2 = "Rerouting...";
-            col = C_WARN;
-        } else if (_offMsg.length() > 0) {
-            line2 = _offMsg;
-            col = C_WARN;
-        } else if (kind == NavLogic.ARROW_ARRIVE) {
-            line2 = arriveText();
-        } else if ("Station entrance".equals(street)) {
-            line2 = "Enter the station";
-        } else if (street != null && street.length() > 0) {
-            line2 = (kind == NavLogic.ARROW_DEPART || kind == NavLogic.ARROW_STRAIGHT) ? ("on " + street) : ("onto " + street);
+        var font = Graphics.FONT_MEDIUM;
+        var tw = dc.getTextWidthInPixels(distText, font);
+        var iconS = (_chipH * 34) / 100;
+        var gap = 12;
+        var cw = iconS * 2 + gap + tw + 36;
+        var x0 = _w / 2 - cw / 2;
+        var y0 = _chipCy - _chipH / 2;
+        dc.setColor(C_BANNER, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x0, y0, cw, _chipH, _chipH / 2);
+        dc.setPenWidth(2);
+        dc.setColor(backMode || _rerouting ? C_WARN : C_ROUTE, Graphics.COLOR_TRANSPARENT);
+        dc.drawRoundedRectangle(x0, y0, cw, _chipH, _chipH / 2);
+        dc.setPenWidth(1);
+        var iconCx = x0 + 18 + iconS;
+        if (backMode) {
+            // Arrow toward the nearest point of the route, relative to the way he faces.
+            var brg = NavLogic.bearingDeg(_gps.lat, _gps.lon, _backLat, _backLon);
+            drawMe(dc, iconCx, _chipCy, brg - _userHdg, true);
         } else {
-            var txt = turnField(cur, 2);
-            line2 = (txt != null) ? txt : "";
+            drawManeuver(dc, kind, NavLogic.angleForMod(mod), iconCx, _chipCy, iconS, Graphics.COLOR_WHITE);
         }
-        // Largest font in which the whole street fits the circle, bottom-aligned
-        // in the banner; scroll (never clip) only if even XTINY is too wide.
-        dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        var fonts = [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>;
-        var drawn = false;
-        for (var i = 0; i < fonts.size() && !drawn; i++) {
-            var fh = dc.getFontHeight(fonts[i]);
-            var y2 = _bannerH - fh - 8;
-            if (_mq.fitsAt(dc, y2, fh, fonts[i], line2)) {
-                _mq.drawFirstFitting(dc, 1, y2, fonts[i], [line2] as Array<String>);
-                drawn = true;
-            }
-        }
-        if (!drawn) {
-            var fhx = dc.getFontHeight(Graphics.FONT_XTINY);
-            _mq.drawCentered(dc, 1, _bannerH - fhx - 8, Graphics.FONT_XTINY, line2);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(iconCx + iconS + gap, _chipCy, font, distText, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+
+        var note = walkNote();
+        if (note != null && !(_flash.length() > 0 && System.getTimer() < _flashUntil)) {
+            drawPill(dc, 8, _w / 2, _noteCy, note[0] as String, note[1] as Number, C_BANNER);
         }
     }
 
@@ -982,9 +1428,23 @@ class NavigateView extends WatchUi.View {
     }
 
     private function drawBottomStrip(dc as Graphics.Dc) as Void {
-        dc.setColor(C_STRIP, C_STRIP);
-        dc.fillRectangle(0, _bandBot, _w, _h - _bandBot);
-        var y1 = _bandBot + 4;
+        // Translucent where the watch blends (the map shows through faintly),
+        // otherwise a solid dark band.
+        var solid = true;
+        if ((Graphics has :createColor) && (dc has :setFill)) {
+            try {
+                dc.setFill(Graphics.createColor(0xD8, 0x0B, 0x13, 0x24));
+                dc.fillRectangle(0, _stripTop, _w, _h - _stripTop);
+                solid = false;
+            } catch (e) {
+                solid = true;
+            }
+        }
+        if (solid) {
+            dc.setColor(C_STRIP, C_STRIP);
+            dc.fillRectangle(0, _stripTop, _w, _h - _stripTop);
+        }
+        var y1 = _stripTop + 4;
         var fh = dc.getFontHeight(Graphics.FONT_TINY) - 2;
 
         // Arrival time · time left · distance left

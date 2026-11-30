@@ -110,7 +110,13 @@ export async function suggestPostcodes(
     fetchImpl,
     `https://api.postcodes.io/postcodes/${encodeURIComponent(partial)}/autocomplete?limit=100`,
   )) as { result?: string[] | null } | null;
-  const codes = (auto?.result ?? []).filter((x): x is string => typeof x === 'string');
+  let codes = (auto?.result ?? []).filter((x): x is string => typeof x === 'string');
+  // postcodes.io ignores the space: "SE1 9" also matches (and alphabetically
+  // fills the list with) SE19 1xx. With a space typed, keep only postcodes that
+  // really start with it; one more character ("SE1 9A") makes the API exact.
+  if (partial.includes(' ')) {
+    codes = codes.filter((pc) => pc.toUpperCase().replace(/\s+/g, ' ').startsWith(partial));
+  }
   if (codes.length === 0) return [];
 
   // Without a position the alphabetical order is as good as any.
