@@ -9,6 +9,8 @@ class HomeView extends WatchUi.View {
     private var _queued as Dictionary? = null;
     private var _loaded as Boolean = false;
     private var _menuOpened as Boolean = false;
+    private var _visible as Boolean = false;
+    private var _needsKey as Boolean = false;
 
     function initialize(gps as GpsTracker) {
         View.initialize();
@@ -16,14 +18,39 @@ class HomeView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        _visible = true;
         if (!_loaded) {
             refresh();
         }
     }
 
+    function onHide() as Void {
+        _visible = false;
+    }
+
+    // Called by the app when the Access key / server URL settings change.
+    function onSettingsChanged() as Void {
+        _menuOpened = false;
+        refresh();
+    }
+
+    // Re-fetch home data and open the main menu again when it arrives.
+    function refreshAndReopen() as Void {
+        _menuOpened = false;
+        refresh();
+    }
+
     function refresh() as Void {
-        _status = "Syncing...";
         _loaded = false;
+        _needsKey = !Config.hasApiToken();
+        if (_needsKey) {
+            // No key baked in and none in settings: don't hit the API (it would only 401).
+            _status = "Set Access key";
+            _loaded = true;
+            WatchUi.requestUpdate();
+            return;
+        }
+        _status = "Syncing...";
         WatchUi.requestUpdate();
         var lat = _gps.hasFix ? _gps.lat : null;
         var lon = _gps.hasFix ? _gps.lon : null;
@@ -49,14 +76,20 @@ class HomeView extends WatchUi.View {
             _status = ApiClient.describeError(code);
         }
         WatchUi.requestUpdate();
-        if (!_menuOpened) {
-            _menuOpened = true;
+        // Only open the menu if the home screen is still on top; otherwise the
+        // late response would stack a second menu over whatever the user opened.
+        if (!_menuOpened && _visible) {
             openMainMenu();
         }
     }
 
     function openMainMenu() as Void {
+        _menuOpened = true;
         var menu = new WatchUi.Menu2({ :title => "UK Transit Nav" });
+
+        if (_needsKey) {
+            menu.addItem(new WatchUi.MenuItem("Set Access key", "In Connect IQ phone app", "needkey", {}));
+        }
 
         if (_queued != null) {
             var q = _queued as Dictionary;
@@ -76,7 +109,7 @@ class HomeView extends WatchUi.View {
             menu.addItem(new WatchUi.MenuItem("Offline Trips", offTrips.size().toString() + " downloaded", "offline", {}));
         }
 
-        for (var i = 0; i < _favs.size(); i++) {
+        for (var i = 0; i < (_needsKey ? 0 : _favs.size()); i++) {
             var f = _favs[i] as Dictionary;
             var name = (f["n"] instanceof String) ? (f["n"] as String) : "Place";
             var sub = (f["q"] instanceof String) ? (f["q"] as String) : "";
@@ -87,10 +120,12 @@ class HomeView extends WatchUi.View {
             menu.addItem(new WatchUi.MenuItem(name, sub, "fav:" + name + "|" + dest, {}));
         }
 
-        menu.addItem(new WatchUi.MenuItem("Nearby Departures", "Live UK/London stops", "nearby", {}));
+        if (!_needsKey) {
+            menu.addItem(new WatchUi.MenuItem("Nearby Departures", "Live UK/London stops", "nearby", {}));
 
-        if (WatchUi has :TextPicker) {
-            menu.addItem(new WatchUi.MenuItem("Search Place", "Postcode or station", "search", {}));
+            if (WatchUi has :TextPicker) {
+                menu.addItem(new WatchUi.MenuItem("Search Place", "Postcode or station", "search", {}));
+            }
         }
 
         menu.addItem(new WatchUi.MenuItem("Refresh", _status, "refresh", {}));
@@ -104,6 +139,11 @@ class HomeView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
 
+        if (_needsKey) {
+            drawNeedsKey(dc, w, h);
+            return;
+        }
+
         dc.setColor(0x0098D4, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, (h * 30) / 100, Graphics.FONT_MEDIUM, "UK Transit Nav", Graphics.TEXT_JUSTIFY_CENTER);
 
@@ -113,6 +153,22 @@ class HomeView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
         var hint = _gps.hasFix ? "GPS ready · Tap Menu" : "Waiting GPS · Tap Menu";
         dc.drawText(w / 2, (h * 70) / 100, Graphics.FONT_XTINY, hint, Graphics.TEXT_JUSTIFY_CENTER);
+    }
+
+    private function drawNeedsKey(dc as Graphics.Dc, w as Number, h as Number) as Void {
+        dc.setColor(0xF59E0B, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, (h * 18) / 100, Graphics.FONT_SMALL, "Access key needed", Graphics.TEXT_JUSTIFY_CENTER);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            w / 2,
+            (h * 34) / 100,
+            Graphics.FONT_XTINY,
+            "Set Access key in\nConnect IQ app:\nUK Transit Nav >\nSettings",
+            Graphics.TEXT_JUSTIFY_CENTER
+        );
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        var ver = WatchUi.loadResource(Rez.Strings.AppVersion) as String;
+        dc.drawText(w / 2, (h * 80) / 100, Graphics.FONT_XTINY, "v" + ver, Graphics.TEXT_JUSTIFY_CENTER);
     }
 }
 
@@ -149,9 +205,10 @@ class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
 
     function onSelect(item as WatchUi.MenuItem) as Void {
         var id = item.getId() as String;
-        if (id.equals("refresh")) {
+        if (id.equals("refresh") || id.equals("needkey")) {
             WatchUi.popView(WatchUi.SLIDE_DOWN);
-            _home.refresh();
+            Config.reload();
+            _home.refreshAndReopen();
             return;
         }
         if (id.equals("offline")) {
@@ -165,11 +222,10 @@ class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
         }
         if (id.equals("search")) {
             if (WatchUi has :TextPicker) {
-                WatchUi.pushView(
-                    new WatchUi.TextPicker(""),
-                    new SearchTextDelegate(_gps),
-                    WatchUi.SLIDE_UP
-                );
+                // Push our own host view first; it opens the TextPicker and, once the
+                // picker has closed, moves on to the route search (see SearchView).
+                var sv = new SearchView(_gps);
+                WatchUi.pushView(sv, new SearchViewDelegate(sv), WatchUi.SLIDE_LEFT);
             }
             return;
         }
@@ -207,27 +263,6 @@ class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
             menu.addItem(new WatchUi.MenuItem(title, sub, tid, {}));
         }
         WatchUi.pushView(menu, new OfflineTripsMenuDelegate(_gps), WatchUi.SLIDE_LEFT);
-    }
-}
-
-class SearchTextDelegate extends WatchUi.TextPickerDelegate {
-    private var _gps as GpsTracker;
-
-    function initialize(gps as GpsTracker) {
-        TextPickerDelegate.initialize();
-        _gps = gps;
-    }
-
-    function onTextEntered(text as String, changed as Boolean) as Boolean {
-        if (text.length() > 0) {
-            var rv = new RoutePickerView(_gps, text, text, "transit");
-            WatchUi.pushView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
-        }
-        return true;
-    }
-
-    function onCancel() as Boolean {
-        return true;
     }
 }
 

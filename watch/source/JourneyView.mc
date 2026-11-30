@@ -10,6 +10,7 @@ class JourneyView extends WatchUi.View {
 
     private var _legs as Array<Dictionary> = [] as Array<Dictionary>;
     private var _statusMsg as String = "";
+    private var _mq as Marquee = new Marquee();
 
     function initialize(tripData as Dictionary, gpsTracker as GpsTracker) {
         View.initialize();
@@ -22,8 +23,13 @@ class JourneyView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        _mq.start();
         syncWaypointForCurrentLeg();
         WatchUi.requestUpdate();
+    }
+
+    function onHide() as Void {
+        _mq.stop();
     }
 
     function nextLeg() as Void {
@@ -133,7 +139,7 @@ class JourneyView extends WatchUi.View {
             topLabel = topLabel + " · ETA " + eta;
         }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 9) / 100, Graphics.FONT_XTINY, topLabel, Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawCentered(dc, 1, (h * 9) / 100, Graphics.FONT_XTINY, topLabel);
 
         // Coloured line badge pill
         var pillW = (w * 68) / 100;
@@ -150,7 +156,9 @@ class JourneyView extends WatchUi.View {
         if (mins.length() > 0) {
             badgeText = badgeText + " · " + mins;
         }
-        dc.drawText(w / 2, pillY + (pillH / 2) - 12, Graphics.FONT_SMALL, badgeText, Graphics.TEXT_JUSTIFY_CENTER);
+        var badgeH = dc.getFontHeight(Graphics.FONT_SMALL);
+        var badgePad = pillH / 2;
+        _mq.drawInBox(dc, 2, pillX + badgePad, pillY + (pillH - badgeH) / 2, pillW - 2 * badgePad, Graphics.FONT_SMALL, badgeText, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
 
         // Primary instruction / destination stop
         var toStop = (leg["to"] instanceof String) ? (leg["to"] as String) : "";
@@ -161,7 +169,7 @@ class JourneyView extends WatchUi.View {
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         var mainTitle = mode.equals("walk") ? (dir.length() > 0 ? dir : ("Walk to " + toStop)) : ("To: " + toStop);
-        dc.drawText(w / 2, (h * 36) / 100, Graphics.FONT_SMALL, truncate(mainTitle, 24), Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawCentered(dc, 3, (h * 36) / 100, Graphics.FONT_SMALL, mainTitle);
 
         // Departure / platform / stops count
         var detail1 = "";
@@ -175,7 +183,7 @@ class JourneyView extends WatchUi.View {
             detail1 = (detail1.length() > 0) ? (detail1 + " · " + dStr) : dStr;
         }
         dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 50) / 100, Graphics.FONT_TINY, truncate(detail1, 26), Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawCentered(dc, 4, (h * 50) / 100, Graphics.FONT_TINY, detail1);
 
         // Stops list summary OR next walking turn
         var detail2 = "";
@@ -195,21 +203,14 @@ class JourneyView extends WatchUi.View {
             detail2 = dir;
         }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 63) / 100, Graphics.FONT_XTINY, truncate(detail2, 30), Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawCentered(dc, 5, (h * 63) / 100, Graphics.FONT_XTINY, detail2);
 
         // Bottom status / hint bar
         var footer = _statusMsg.length() > 0
             ? _statusMsg
             : (isOffline ? "Offline · Select: Map" : "Select: Map · Menu: Save");
         dc.setColor(isOffline ? 0xF59E0B : 0x64748B, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 82) / 100, Graphics.FONT_XTINY, footer, Graphics.TEXT_JUSTIFY_CENTER);
-    }
-
-    private function truncate(s as String, maxLen as Number) as String {
-        if (s.length() <= maxLen) {
-            return s;
-        }
-        return s.substring(0, maxLen - 1) + ".";
+        _mq.drawCentered(dc, 6, (h * 82) / 100, Graphics.FONT_XTINY, footer);
     }
 }
 

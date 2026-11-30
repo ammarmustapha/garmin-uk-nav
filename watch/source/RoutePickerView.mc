@@ -7,9 +7,15 @@ class RoutePickerView extends WatchUi.View {
     private var _dest as String;
     private var _label as String;
     private var _mode as String;
-    private var _status as String = "Planning route...";
+    private var _title as String = "Searching...";
+    private var _status as String = "";
+    private var _isError as Boolean = false;
     private var _opts as Array<Dictionary> = [] as Array<Dictionary>;
     private var _pushed as Boolean = false;
+    private var _busy as Boolean = false;
+    private var _refetch as Boolean = false;
+    private var _visible as Boolean = false;
+    private var _mq as Marquee = new Marquee();
 
     function initialize(gps as GpsTracker, dest as String, label as String, mode as String) {
         View.initialize();
@@ -20,19 +26,40 @@ class RoutePickerView extends WatchUi.View {
     }
 
     function onShow() as Void {
-        if (!_pushed && _opts.size() == 0) {
+        _visible = true;
+        _mq.start();
+        if (!_pushed && _opts.size() == 0 && !_busy) {
             fetchRoutes();
         }
     }
 
+    function onHide() as Void {
+        _visible = false;
+        _mq.stop();
+    }
+
     function fetchRoutes() as Void {
-        _status = "Planning " + _mode + "...";
+        if (_busy) {
+            // A response is still on its way; refetch with the new mode when it lands.
+            _refetch = true;
+            _title = "Searching...";
+            _status = modeLabel();
+            WatchUi.requestUpdate();
+            return;
+        }
+        _busy = true;
+        _refetch = false;
+        _isError = false;
+        _title = "Searching...";
+        _status = _gps.hasFix ? modeLabel() : (modeLabel() + " · no GPS fix yet");
         WatchUi.requestUpdate();
         var fromStr = _gps.lat.format("%.5f") + "," + _gps.lon.format("%.5f");
         ApiClient.planRoute(fromStr, _dest, _mode, method(:onPlanResponse));
     }
 
-    function cycleMode() as Void {
+    // Change mode without fetching (the menu delegate switches back to us and
+    // onShow() fetches); used from the options menu.
+    function nextMode() as Void {
         if (_mode.equals("transit")) {
             _mode = "walk";
         } else if (_mode.equals("walk")) {
@@ -42,24 +69,84 @@ class RoutePickerView extends WatchUi.View {
         }
         _opts = [] as Array<Dictionary>;
         _pushed = false;
+    }
+
+    // Select on this screen: retry after an error, otherwise switch mode.
+    function onUserSelect() as Void {
+        if (!_isError) {
+            nextMode();
+        } else {
+            _opts = [] as Array<Dictionary>;
+            _pushed = false;
+        }
         fetchRoutes();
     }
 
+    private function modeLabel() as String {
+        if (_mode.equals("walk")) {
+            return "Walking";
+        } else if (_mode.equals("cycle")) {
+            return "Cycling";
+        }
+        return "Public transport";
+    }
+
     function onPlanResponse(code as Number, data as Dictionary or String or Null) as Void {
+        _busy = false;
+        if (_refetch) {
+            fetchRoutes();
+            return;
+        }
         if (code == 200 && data instanceof Dictionary) {
             var d = data as Dictionary;
             if (d["opts"] instanceof Array && (d["opts"] as Array).size() > 0) {
                 _opts = d["opts"] as Array<Dictionary>;
                 var toName = (d["to"] instanceof String) ? (d["to"] as String) : _label;
-                _pushed = true;
-                openOptionsMenu(toName);
+                _label = toName;
+                if (_visible) {
+                    // switchToView replaces whatever is on top, so only do it while we are.
+                    _pushed = true;
+                    openOptionsMenu(toName);
+                } else {
+                    _title = "Routes ready";
+                    _status = "Select to view";
+                }
                 return;
             }
-            _status = "No routes found";
+            showError("No routes found", "Select: try " + nextModeLabel());
+        } else if (code == 404) {
+            // Server returns 404 when the place can't be found or no route exists.
+            showError("Not found", "Check postcode/place");
+        } else if (code == 400) {
+            showError("Search failed", "Bad request");
         } else {
-            _status = ApiClient.describeError(code);
+            showError("Search failed", ApiClient.describeError(code));
         }
+    }
+
+    private function nextModeLabel() as String {
+        if (_mode.equals("transit")) {
+            return "walking";
+        } else if (_mode.equals("walk")) {
+            return "cycling";
+        }
+        return "transit";
+    }
+
+    private function showError(title as String, detail as String) as Void {
+        _isError = !title.equals("No routes found");
+        _title = title;
+        _status = detail;
         WatchUi.requestUpdate();
+    }
+
+    function openOptionsIfReady() as Boolean {
+        if (_opts.size() > 0 && !_busy) {
+            _pushed = true;
+            openOptionsMenu(_label);
+            return true;
+        }
+        return false;
     }
 
     private function openOptionsMenu(toName as String) as Void {
@@ -100,16 +187,20 @@ class RoutePickerView extends WatchUi.View {
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
-        var w = dc.getWidth();
         var h = dc.getHeight();
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
+        // Destination (what was typed, or the resolved place name)
         dc.setColor(0x0098D4, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 34) / 100, Graphics.FONT_SMALL, _label, Graphics.TEXT_JUSTIFY_CENTER);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 52) / 100, Graphics.FONT_TINY, _status, Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawCentered(dc, 1, (h * 26) / 100, Graphics.FONT_SMALL, _label);
+        // Searching... / error title
+        dc.setColor(_isError ? 0xF87171 : Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        _mq.drawCentered(dc, 2, (h * 44) / 100, Graphics.FONT_SMALL, _title);
+        // Mode / error detail
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 70) / 100, Graphics.FONT_XTINY, "Select: change mode", Graphics.TEXT_JUSTIFY_CENTER);
+        _mq.drawCentered(dc, 3, (h * 58) / 100, Graphics.FONT_XTINY, _status);
+        var hint = _isError ? "Select: retry" : "Select: change mode";
+        _mq.drawCentered(dc, 4, (h * 72) / 100, Graphics.FONT_XTINY, hint);
     }
 }
 
@@ -122,7 +213,9 @@ class RoutePickerViewDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onSelect() as Boolean {
-        _view.cycleMode();
+        if (!_view.openOptionsIfReady()) {
+            _view.onUserSelect();
+        }
         return true;
     }
 }
@@ -140,7 +233,8 @@ class RouteOptionsMenuDelegate extends WatchUi.Menu2InputDelegate {
     function onSelect(item as WatchUi.MenuItem) as Void {
         var id = item.getId() as String;
         if (id.equals("mode")) {
-            _picker.cycleMode();
+            // Only change the mode here; the picker fetches in onShow() once it is on top.
+            _picker.nextMode();
             WatchUi.switchToView(_picker, new RoutePickerViewDelegate(_picker), WatchUi.SLIDE_RIGHT);
             return;
         }
@@ -154,6 +248,7 @@ class TripLoaderView extends WatchUi.View {
     private var _gps as GpsTracker;
     private var _status as String = "Loading itinerary...";
     private var _requested as Boolean = false;
+    private var _visible as Boolean = false;
 
     function initialize(tripId as String, gps as GpsTracker) {
         View.initialize();
@@ -162,23 +257,31 @@ class TripLoaderView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        _visible = true;
         if (!_requested) {
             _requested = true;
             ApiClient.fetchTrip(_tripId, method(:onTripResponse));
         }
     }
 
+    function onHide() as Void {
+        _visible = false;
+    }
+
     function onTripResponse(code as Number, data as Dictionary or String or Null) as Void {
+        var trip = null;
         if (code == 200 && data instanceof Dictionary) {
-            var jv = new JourneyView(data as Dictionary, _gps);
-            WatchUi.switchToView(jv, new JourneyDelegate(jv), WatchUi.SLIDE_LEFT);
-            return;
+            trip = data as Dictionary;
+        } else {
+            // Fallback to offline copy if saved locally
+            trip = OfflineStore.loadTrip(_tripId);
         }
-        // Fallback to offline copy if saved locally
-        var cached = OfflineStore.loadTrip(_tripId);
-        if (cached != null) {
-            var jvOff = new JourneyView(cached, _gps);
-            WatchUi.switchToView(jvOff, new JourneyDelegate(jvOff), WatchUi.SLIDE_LEFT);
+        if (trip != null) {
+            // switchToView replaces the top view: skip it if the user already left.
+            if (_visible) {
+                var jv = new JourneyView(trip, _gps);
+                WatchUi.switchToView(jv, new JourneyDelegate(jv), WatchUi.SLIDE_LEFT);
+            }
             return;
         }
         _status = ApiClient.describeError(code);
@@ -191,6 +294,6 @@ class TripLoaderView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h / 2 - 12, Graphics.FONT_SMALL, _status, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, h / 2 - dc.getFontHeight(Graphics.FONT_SMALL) / 2, Graphics.FONT_SMALL, _status, Graphics.TEXT_JUSTIFY_CENTER);
     }
 }

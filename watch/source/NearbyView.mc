@@ -7,6 +7,7 @@ class NearbyView extends WatchUi.View {
     private var _status as String = "Finding nearby stops...";
     private var _stops as Array<Dictionary> = [] as Array<Dictionary>;
     private var _index as Number = 0;
+    private var _mq as Marquee = new Marquee();
 
     function initialize(gps as GpsTracker) {
         View.initialize();
@@ -14,7 +15,12 @@ class NearbyView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        _mq.start();
         refresh();
+    }
+
+    function onHide() as Void {
+        _mq.stop();
     }
 
     function refresh() as Void {
@@ -61,7 +67,7 @@ class NearbyView extends WatchUi.View {
 
         if (_stops.size() == 0) {
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, h / 2 - 14, Graphics.FONT_SMALL, _status, Graphics.TEXT_JUSTIFY_CENTER);
+            _mq.drawCentered(dc, 1, h / 2 - dc.getFontHeight(Graphics.FONT_SMALL) / 2, Graphics.FONT_SMALL, _status);
             return;
         }
 
@@ -74,7 +80,8 @@ class NearbyView extends WatchUi.View {
         dc.drawText(w / 2, (h * 10) / 100, Graphics.FONT_XTINY, header, Graphics.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 19) / 100, Graphics.FONT_SMALL, name, Graphics.TEXT_JUSTIFY_CENTER);
+        // Long stop names ("Northumberland Avenue / Trafalgar Square") scroll.
+        _mq.drawCentered(dc, 2, (h * 19) / 100, Graphics.FONT_SMALL, name);
 
         var deps = stop["deps"];
         if (!(deps instanceof Array) || (deps as Array).size() == 0) {
@@ -103,11 +110,16 @@ class NearbyView extends WatchUi.View {
             var mins = GeoMath.isNum(dep["min"]) ? (dep["min"] as Numeric).toNumber() : 0;
             var minStr = (mins <= 0) ? "Due" : (mins.toString() + "m");
 
+            // Text column runs from the bar to just left of the countdown.
+            var textX = padX + 16;
+            var minW = dc.getTextWidthInPixels(minStr, Graphics.FONT_SMALL);
+            var textW = (w - padX - minW - 8) - textX;
+
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(padX + 16, y + 2, Graphics.FONT_TINY, ln, Graphics.TEXT_JUSTIFY_LEFT);
+            _mq.drawInBox(dc, 10 + i * 2, textX, y + 2, textW, Graphics.FONT_TINY, ln, Graphics.TEXT_JUSTIFY_LEFT, textX);
 
             dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(padX + 16, y + (rowH / 2), Graphics.FONT_XTINY, dir, Graphics.TEXT_JUSTIFY_LEFT);
+            _mq.drawInBox(dc, 11 + i * 2, textX, y + (rowH / 2), textW, Graphics.FONT_XTINY, dir, Graphics.TEXT_JUSTIFY_LEFT, textX);
 
             dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w - padX, y + (rowH / 4), Graphics.FONT_SMALL, minStr, Graphics.TEXT_JUSTIFY_RIGHT);
