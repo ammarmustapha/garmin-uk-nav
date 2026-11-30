@@ -307,9 +307,9 @@ class NavigateView extends WatchUi.View {
     private function legTo() as String {
         var leg = currentLeg();
         if (leg != null && leg["to"] instanceof String) {
-            return leg["to"] as String;
+            return NavLogic.niceName(leg["to"] as String);
         }
-        return (trip["to"] instanceof String) ? (trip["to"] as String) : "Destination";
+        return (trip["to"] instanceof String) ? NavLogic.niceName(trip["to"] as String) : "Destination";
     }
 
     // ------------------------------------------------------------------
@@ -377,8 +377,9 @@ class NavigateView extends WatchUi.View {
         var gpsHdg = _gps.headingDeg();
         var moving = _gps.speed > 0.6f;
         if (_perp < 25.0f) {
+            // On the route: snap to it (GPS course at walking pace is noisy).
             _frameHdg = path.bearingAt(_seg);
-            _userHdg = moving ? gpsHdg : _frameHdg;
+            _userHdg = _frameHdg;
         } else {
             if (moving) {
                 _frameHdg = gpsHdg;
@@ -907,6 +908,8 @@ class NavigateView extends WatchUi.View {
             col = C_WARN;
         } else if (kind == NavLogic.ARROW_ARRIVE) {
             line2 = arriveText();
+        } else if ("Station entrance".equals(street)) {
+            line2 = "Enter the station";
         } else if (street != null && street.length() > 0) {
             line2 = (kind == NavLogic.ARROW_DEPART || kind == NavLogic.ARROW_STRAIGHT) ? ("on " + street) : ("onto " + street);
         } else {

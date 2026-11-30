@@ -1,4 +1,5 @@
 import Toybox.Lang;
+import Toybox.StringUtil;
 import Toybox.Math;
 
 // Pure navigation logic for the Navigate view: no UI, no sensors, no timers, so
@@ -92,6 +93,38 @@ module NavLogic {
         if (m.equals("shr")) { return 135; }
         if (m.equals("u")) { return 180; }
         return 0;
+    }
+
+    // "1 KING'S BOULEVARD, LONDON" -> "1 King's Boulevard, London" (TfL
+    // returns some addresses in capitals). Mixed-case names are left alone.
+    function niceName(s as String) as String {
+        if (!s.toUpper().equals(s) || s.toLower().equals(s)) {
+            return s;
+        }
+        var src = s.toCharArray();
+        var out = [] as Array<Char>;
+        var word = [] as Array<Char>;
+        for (var i = 0; i <= src.size(); i++) {
+            var c = (i < src.size()) ? src[i] : ' ';
+            var sep = (c == ' ' || c == ',' || c == '-' || c == '(' || c == ')' || c == '/');
+            if (!sep) {
+                word.add(c);
+                continue;
+            }
+            // Words with a digit (postcodes, "A40") stay in capitals.
+            var hasDigit = false;
+            for (var j = 0; j < word.size(); j++) {
+                if (word[j] >= '0' && word[j] <= '9') { hasDigit = true; }
+            }
+            for (var j = 0; j < word.size(); j++) {
+                out.add((hasDigit || j == 0) ? word[j] : word[j].toLower());
+            }
+            word = [] as Array<Char>;
+            if (i < src.size()) {
+                out.add(c);
+            }
+        }
+        return StringUtil.charArrayToString(out);
     }
 
     // Banner distance: "850 m" -> rounded to 10 m above 100 m, 5 m below; "1.2 km" from 1 km.

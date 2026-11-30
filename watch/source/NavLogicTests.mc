@@ -218,3 +218,12 @@ function testStopsCountdown(logger as Test.Logger) as Boolean {
     Test.assertEqual(NavLogic.stopsLeftByAlong(along, 2390.0f, 120.0f), 0);
     return true;
 }
+
+(:test)
+function testNiceName(logger as Test.Logger) as Boolean {
+    Test.assertEqual(NavLogic.niceName("1 KING'S BOULEVARD, LONDON"), "1 King's Boulevard, London");
+    Test.assertEqual(NavLogic.niceName("Oxford Circus"), "Oxford Circus");
+    Test.assertEqual(NavLogic.niceName("EC2A 4EG"), "EC2A 4EG");
+    Test.assertEqual(NavLogic.niceName("FLAT 2, 10 HIGH STREET"), "Flat 2, 10 High Street");
+    return true;
+}
