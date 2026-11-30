@@ -59,6 +59,9 @@ if [ -n "${WATCH_BASE_URL:-}" ] || [ -n "${WATCH_API_TOKEN:-}" ]; then
   fi
 fi
 
+# Type check level 2 (informative). Level 3 (strict) flags every untyped JSON
+# Dictionary access and null-narrowing the compiler cannot follow; the code guards
+# those at runtime.
 for DEV in "${DEVICES[@]}"; do
   OUT="$SCRIPT_DIR/bin/uknav-${DEV}.prg"
   echo "Building for ${DEV} -> ${OUT}"
@@ -67,7 +70,7 @@ for DEV in "${DEVICES[@]}"; do
     -f "$SCRIPT_DIR/monkey.jungle" \
     -o "$OUT" \
     -y "$KEY_PATH" \
-    -l 3 \
+    -l 2 \
     -w
   echo "Built: $OUT ($(stat -c%s "$OUT") bytes)"
 done

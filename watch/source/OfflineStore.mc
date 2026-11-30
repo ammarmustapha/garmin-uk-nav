@@ -28,7 +28,7 @@ module OfflineStore {
     }
 
     function saveTrip(trip as Dictionary) as Boolean {
-        var tripId = trip["id"] as String;
+        var tripId = trip["id"] as String?;
         if (tripId == null) {
             return false;
         }
