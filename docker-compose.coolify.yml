@@ -26,6 +26,7 @@ services:
     environment:
       - PORT=3000
       - DATA_DIR=/data
+      - TZ=Europe/London
       - WATCH_API_TOKEN=${WATCH_API_TOKEN}
       - TFL_APP_KEY=${TFL_APP_KEY:-}
       - GOOGLE_MAPS_API_KEY=${GOOGLE_MAPS_API_KEY:-}

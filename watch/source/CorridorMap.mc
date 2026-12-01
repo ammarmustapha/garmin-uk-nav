@@ -177,7 +177,13 @@ class CorridorMap {
     // (dense central London needs about 650 at the 95th percentile).
     const MAX_SEGS = 600;
     private var _lab as Array<Array<Number>?> = [] as Array<Array<Number>?>;
-    const MAX_CELLS = 160;
+    // 80 cells covers ~4.5 km of walking while keeping the URL `have=` query param
+    // safely under ~1 KB (even after `%2C` comma encoding over BLE).
+    static const MAX_CELLS = 80;
+
+    function isFull() as Boolean {
+        return cx.size() >= MAX_CELLS;
+    }
 
     function size() as Number {
         return cx.size();

@@ -67,18 +67,18 @@ module OfflineStore {
             }
         }
 
-        if (!safeSet("tm_" + tripId, meta)) {
+        if (!safeSet("tm_" + tripId, meta, tripId)) {
             return false;
         }
-        if (!safeSet("tl_" + tripId, trip["legs"])) {
+        if (!safeSet("tl_" + tripId, trip["legs"], tripId)) {
             deleteTrip(tripId);
             return false;
         }
-        if (!safeSet("tp_" + tripId, trip["poly"])) {
+        if (!safeSet("tp_" + tripId, trip["poly"], tripId)) {
             deleteTrip(tripId);
             return false;
         }
-        if (!safeSet("tt_" + tripId, trip["tiles"])) {
+        if (!safeSet("tt_" + tripId, trip["tiles"], tripId)) {
             deleteTrip(tripId);
             return false;
         }
@@ -95,12 +95,12 @@ module OfflineStore {
         for (var j = 0; j < idx.size(); j++) {
             nextIdx.add(idx[j]);
         }
-        return safeSet(KEY_INDEX, nextIdx);
+        return safeSet(KEY_INDEX, nextIdx, tripId);
     }
 
     function saveTileBitmap(tripId as String, tileId as String, bmp as Object) as Boolean {
         var key = "ti_" + tripId + "_" + tileId;
-        return safeSet(key, bmp as Application.PropertyValueType);
+        return safeSet(key, bmp as Application.PropertyValueType, tripId);
     }
 
     function loadTileBitmap(tripId as String, tileId as String) as Graphics.BitmapReference? {
@@ -162,16 +162,27 @@ module OfflineStore {
         Storage.setValue(KEY_INDEX, nextIdx);
     }
 
-    function safeSet(key as String, val as Application.PropertyValueType) as Boolean {
+    function findEvictCandidate(protectTripId as String?) as String? {
+        var idx = listTrips();
+        for (var i = idx.size() - 1; i >= 0; i--) {
+            var cand = idx[i] as Dictionary;
+            var cid = cand["id"] as String?;
+            if (cid != null && (protectTripId == null || !cid.equals(protectTripId))) {
+                return cid;
+            }
+        }
+        return null;
+    }
+
+    function safeSet(key as String, val as Application.PropertyValueType, protectTripId as String?) as Boolean {
         try {
             Storage.setValue(key, val);
             return true;
         } catch (e instanceof Lang.StorageFullException) {
-            // Evict oldest offline trip and retry once
-            var idx = listTrips();
-            if (idx.size() > 0) {
-                var oldest = idx[idx.size() - 1] as Dictionary;
-                deleteTrip(oldest["id"] as String);
+            // Evict oldest *other* offline trip and retry once; never evict the trip being saved.
+            var victimId = findEvictCandidate(protectTripId);
+            if (victimId != null) {
+                deleteTrip(victimId);
                 try {
                     Storage.setValue(key, val);
                     return true;

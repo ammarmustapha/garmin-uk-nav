@@ -125,9 +125,19 @@ export function enforceTripBudget(res: TripResponse): TripResponse {
   if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
 
   // Step 1: Trim intermediate stops to max 8 per leg (preserving destination stop)
+  // Keep `sp` aligned 1:1 with `stops` so watch GPS stop counting stays valid.
   for (const leg of out.legs) {
     if (leg.stops.length > 8) {
-      leg.stops = [...leg.stops.slice(0, 7), leg.stops[leg.stops.length - 1]!];
+      const origLen = leg.stops.length;
+      leg.stops = [...leg.stops.slice(0, 7), leg.stops[origLen - 1]!];
+      if (leg.sp) {
+        const spPts = decodeDeltaPoly(leg.sp);
+        if (spPts.length === origLen) {
+          leg.sp = encodeDeltaPoly([...spPts.slice(0, 7), spPts[origLen - 1]!], false);
+        } else {
+          delete leg.sp;
+        }
+      }
     }
   }
   if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
@@ -184,10 +194,11 @@ export function enforceTripBudget(res: TripResponse): TripResponse {
   }
   if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;
 
-  // Step 4: Drop intermediate stop names if still over budget
+  // Step 4: Drop intermediate stop names (and stop coords) if still over budget
   for (const leg of out.legs) {
     if (leg.stops.length > 2) {
       leg.stops = [leg.stops[leg.stops.length - 1]!];
+      if (leg.sp) delete leg.sp;
     }
   }
   if (jsonByteLength(out) <= BYTE_BUDGETS.trip) return out;

@@ -53,16 +53,44 @@ export function compactPlatform(raw: string | undefined): string {
   return s.slice(0, 12);
 }
 
+const LONDON_HHMM = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/London',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function formatDateInLondon(d: Date): string {
+  const parts = LONDON_HHMM.formatToParts(d);
+  let hh = parts.find((p) => p.type === 'hour')?.value ?? '00';
+  const mm = parts.find((p) => p.type === 'minute')?.value ?? '00';
+  if (hh === '24') hh = '00';
+  return `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`;
+}
+
+/**
+ * Formats an ISO timestamp or Date as UK local `HH:MM` (Europe/London, handling GMT/BST).
+ * TfL Journey Planner returns naive UK local ISO strings without an offset (e.g. "2026-07-15T14:30:00");
+ * those are already UK local time, whereas offset-bearing strings (e.g. Google "...Z") and Date
+ * objects are converted explicitly to Europe/London so UTC servers (Docker / Vercel) stay accurate in BST.
+ */
 export function formatHHMM(iso: string | undefined, fallbackDate = new Date()): string {
-  const d = iso ? new Date(iso) : fallbackDate;
-  if (Number.isNaN(d.getTime())) {
-    const hh = String(fallbackDate.getHours()).padStart(2, '0');
-    const mm = String(fallbackDate.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
+  if (iso) {
+    const trimmed = iso.trim();
+    const naive = trimmed.match(/^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/);
+    if (naive) {
+      const h = Number.parseInt(naive[1]!, 10);
+      const m = Number.parseInt(naive[2]!, 10);
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+        return `${naive[1]}:${naive[2]}`;
+      }
+    }
+    const d = new Date(trimmed);
+    if (!Number.isNaN(d.getTime())) {
+      return formatDateInLondon(d);
+    }
   }
-  const hh = String(d.getHours()).padStart(2, '0');
-  const mm = String(d.getMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+  return formatDateInLondon(fallbackDate);
 }
 
 function appendTflKey(url: URL, appKey: string): void {

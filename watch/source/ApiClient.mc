@@ -152,7 +152,7 @@ module ApiClient {
         Communications.makeImageRequest(url, null, opts, cb);
     }
 
-    // Navigate: new walking path from the walker to the end of the current leg.
+    // Navigate: new walking or cycling path from the walker to the end of the current leg.
     function reroute(
         fromLat as Double,
         fromLon as Double,
@@ -160,6 +160,7 @@ module ApiClient {
         toLon as Double,
         tripId as String?,
         leg as Number,
+        mode as String,
         name as String,
         have as String,
         cb as Method(code as Number, data as Dictionary or String or Null) as Void
@@ -169,6 +170,7 @@ module ApiClient {
             "from" => fromLat.format("%.5f") + "," + fromLon.format("%.5f"),
             "to" => toLat.format("%.5f") + "," + toLon.format("%.5f"),
             "leg" => leg.toString(),
+            "mode" => mode,
             "name" => name,
             // Streets of the new route ride along, minus the cells already held.
             "have" => have

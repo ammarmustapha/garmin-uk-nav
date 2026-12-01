@@ -18,6 +18,9 @@ class MapNavView extends WatchUi.View {
     private var _retries as Number = 0;
     private var _retryTimer as Timer.Timer? = null;
     private var _visible as Boolean = false;
+    private var _inFlight as Boolean = false;
+    private var _reqTileIdx as Number = -1;
+    private var _pendingLoad as Boolean = false;
 
     function initialize(tripData as Dictionary, gpsTracker as GpsTracker, initialLeg as Number) {
         View.initialize();
@@ -97,10 +100,17 @@ class MapNavView extends WatchUi.View {
             }
         }
 
-        // 2. Otherwise fetch live over Garmin Connect HTTPS bridge
+        // 2. Otherwise fetch live over Garmin Connect HTTPS bridge (at most one in flight)
         if (tile["url"] instanceof String) {
             _status = "Loading map...";
             WatchUi.requestUpdate();
+            if (_inFlight) {
+                _pendingLoad = true;
+                return;
+            }
+            _inFlight = true;
+            _reqTileIdx = _tileIdx;
+            _pendingLoad = false;
             ApiClient.fetchMapTile(tile["url"] as String, method(:onTileLoaded));
         } else {
             _status = "Vector mode";
@@ -109,7 +119,15 @@ class MapNavView extends WatchUi.View {
     }
 
     function onTileLoaded(code as Number, data as WatchUi.BitmapResource or Graphics.BitmapReference or Null) as Void {
+        _inFlight = false;
         if (!_visible) {
+            _pendingLoad = false;
+            return;
+        }
+        // Discard stale response if the user swiped to another tile while this download ran.
+        if (_pendingLoad || _reqTileIdx != _tileIdx) {
+            _pendingLoad = false;
+            loadActiveTile();
             return;
         }
         if (code == 200 && data != null) {

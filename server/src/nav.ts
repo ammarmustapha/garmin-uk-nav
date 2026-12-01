@@ -29,16 +29,18 @@ export function legGeometryFor(stored: StoredTrip, legIndex: number): number[] {
   return encodeDeltaPoly(pts);
 }
 
-/** Stop coordinates (in `stops` order) for transit legs, delta-encoded; stops without coordinates end the list. */
+/** Stop coordinates (in `stops` order) for transit legs, delta-encoded; omitted unless every stop is known. */
 export function stopCoordsFor(stored: StoredTrip, legIndex: number): number[] {
   const coords = stored.legGeos[legIndex]?.stopCoords;
+  const stops = stored.trip.legs[legIndex]?.stops;
   if (!coords || coords.length === 0) return [];
+  if (stops && coords.length !== stops.length) return [];
   const known: Coord[] = [];
   for (const c of coords) {
-    if (!c) break;
+    if (!c) return [];
     known.push(c);
   }
-  return encodeDeltaPoly(known);
+  return encodeDeltaPoly(known, false);
 }
 
 /** Adds `p` and `sp` to each leg (before the trip byte budget is enforced). */
@@ -67,6 +69,26 @@ interface TflStopPointLite {
   naptanId?: string;
   lat?: number;
   lon?: number;
+  children?: TflStopPointLite[];
+}
+
+function indexStopTree(sp: TflStopPointLite, wanted: Set<string>, parentCoord?: Coord): void {
+  const ownCoord: Coord | undefined =
+    typeof sp.lat === 'number' && typeof sp.lon === 'number'
+      ? [round5(sp.lat), round5(sp.lon)]
+      : parentCoord;
+  if (ownCoord) {
+    for (const key of [sp.id, sp.naptanId]) {
+      if (key && wanted.has(key)) {
+        stopCoordCache.set(key, ownCoord);
+      }
+    }
+  }
+  if (Array.isArray(sp.children)) {
+    for (const child of sp.children) {
+      indexStopTree(child, wanted, ownCoord);
+    }
+  }
 }
 
 /**
@@ -89,6 +111,7 @@ export async function resolveStopCoords(
   const ids = [...wanted];
   for (let i = 0; i < ids.length; i += 20) {
     const chunk = ids.slice(i, i + 20);
+    const chunkSet = new Set(chunk);
     const url = new URL(`https://api.tfl.gov.uk/StopPoint/${chunk.map(encodeURIComponent).join(',')}`);
     if (tflAppKey) url.searchParams.set('app_key', tflAppKey);
     try {
@@ -96,13 +119,21 @@ export async function resolveStopCoords(
       if (!res.ok) continue;
       const body = (await res.json()) as TflStopPointLite | TflStopPointLite[];
       const list = Array.isArray(body) ? body : [body];
-      // TfL answers in request order but may swap a station for its hub (HUBKGX), so map by position.
-      list.forEach((sp, idx) => {
-        const reqId = chunk[idx];
-        if (reqId && typeof sp.lat === 'number' && typeof sp.lon === 'number') {
-          stopCoordCache.set(reqId, [round5(sp.lat), round5(sp.lon)]);
-        }
-      });
+      // Match by explicit id / naptanId / hub children first so omitted or deduplicated
+      // hub responses never shift coordinates onto the wrong stop.
+      for (const sp of list) {
+        indexStopTree(sp, chunkSet);
+      }
+      // Only fall back to positional matching when TfL returned an exact 1:1 count
+      // (e.g., when a station id was swapped for a hub without children in the payload).
+      if (list.length === chunk.length) {
+        list.forEach((sp, idx) => {
+          const reqId = chunk[idx];
+          if (reqId && !stopCoordCache.has(reqId) && typeof sp.lat === 'number' && typeof sp.lon === 'number') {
+            stopCoordCache.set(reqId, [round5(sp.lat), round5(sp.lon)]);
+          }
+        });
+      }
     } catch {
       // No coordinates: the watch falls back to the timetable for stop counting.
     }
@@ -168,6 +199,7 @@ export function applyRerouteToStored(stored: StoredTrip, legIndex: number, poly:
   leg.turns = r.turns;
   leg.dist = r.dist;
   leg.mins = r.mins;
+  leg.arr = r.arr;
   return true;
 }
 

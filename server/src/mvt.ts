@@ -100,7 +100,7 @@ function decodeGeometry(cmds: number[]): Array<Array<[number, number]>> {
     const id = ci & 7;
     const count = ci >> 3;
     if (id === 1 || id === 2) {
-      for (let k = 0; k < count && i + 1 < cmds.length + 1; k++) {
+      for (let k = 0; k < count && i + 1 < cmds.length; k++) {
         x += zigzag(cmds[i++]!);
         y += zigzag(cmds[i++]!);
         if (id === 1) {

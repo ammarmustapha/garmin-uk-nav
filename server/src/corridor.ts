@@ -542,7 +542,8 @@ export async function corridorPage(
   const page: CorridorPage = { z: CELL_Z, c: [], more: 0 };
   const names: string[] = [];
   const nameIdx = new Map<string, number>();
-  let bytes = 20;
+  // Reserve headroom for wrapper fields (`{"z":17,"c":[],"nm":[],"more":1,"miss":99}`).
+  let bytes = 44;
   let miss = 0;
   const done = (): CorridorPage => {
     if (names.length) page.nm = names;
@@ -561,15 +562,21 @@ export async function corridorPage(
         continue;
       }
       const newNames = cd.l.map((l) => l.n).filter((n, k, a) => !nameIdx.has(n) && a.indexOf(n) === k);
-      const sz = cd.e.length + 20 + cd.l.reduce((t, l) => t + 4 + l.p.length * 2, 0) + newNames.reduce((t, n) => t + n.length + 3, 0);
-      if (page.c.length > 0 && bytes + sz > maxBytes) {
+      const previewIdx = new Map(nameIdx);
+      let nextIdx = names.length;
+      for (const n of newNames) previewIdx.set(n, nextIdx++);
+      const lab = encodeCellLines(cd.l.map((l) => ({ cls: previewIdx.get(l.n)!, pts: l.p })));
+      const entry: [number, number, string] | [number, number, string, string] = lab ? [x, y, cd.e, lab] : [x, y, cd.e];
+      // Exact JSON UTF-8 byte cost (accounts for `\\` escaping of ASCII 92 and UTF-8 names).
+      const entryBytes = Buffer.byteLength(JSON.stringify(entry), 'utf8') + 1;
+      const namesBytes = newNames.reduce((t, n) => t + Buffer.byteLength(JSON.stringify(n), 'utf8') + 1, 0);
+      if (page.c.length > 0 && bytes + entryBytes + namesBytes > maxBytes) {
         page.more = 1;
         return done();
       }
       for (const n of newNames) nameIdx.set(n, names.push(n) - 1);
-      const lab = encodeCellLines(cd.l.map((l) => ({ cls: nameIdx.get(l.n)!, pts: l.p })));
-      page.c.push(lab ? [x, y, cd.e, lab] : [x, y, cd.e]);
-      bytes += sz;
+      page.c.push(entry);
+      bytes += entryBytes + namesBytes;
     }
   }
   return done();

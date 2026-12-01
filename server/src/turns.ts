@@ -213,7 +213,7 @@ export function withArrival(turns: WalkTurn[], end: Coord | undefined, toName: s
  * Compact polyline for the watch: `[lat0e5, lon0e5, dLat1, dLon1, …]` integers
  * (1e-5 degree ≈ 1.1 m). Small JSON and cheap to decode in Monkey C.
  */
-export function encodeDeltaPoly(points: Coord[]): number[] {
+export function encodeDeltaPoly(points: Coord[], dedupe = true): number[] {
   const out: number[] = [];
   let pLat = 0;
   let pLon = 0;
@@ -223,7 +223,7 @@ export function encodeDeltaPoly(points: Coord[]): number[] {
     if (i === 0) {
       out.push(lat, lon);
     } else {
-      if (lat === pLat && lon === pLon) continue;
+      if (dedupe && lat === pLat && lon === pLon) continue;
       out.push(lat - pLat, lon - pLon);
     }
     pLat = lat;

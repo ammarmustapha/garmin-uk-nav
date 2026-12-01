@@ -1,6 +1,6 @@
 import { getLineColor } from '../colors.js';
 import { decodeGooglePolyline, douglasPeucker, round5 } from '../geo.js';
-import { googleTurn } from '../turns.js';
+import { collapseStraight, googleTurn, withArrival } from '../turns.js';
 import type { Coord, PlanMode, StoredLegGeo, TransitMode, TripLeg, WalkTurn } from '../types.js';
 import { formatHHMM, type PlannedRouteCandidate } from './tfl.js';
 
@@ -111,7 +111,9 @@ export async function planGoogleRoutes(
 
     const legs: TripLeg[] = [];
     const legGeos: StoredLegGeo[] = [];
+    const legSecs: number[] = [];
     let walkM = 0;
+    let cursorMs = now.getTime();
 
     const steps = r.legs?.flatMap((l) => l.steps ?? []) ?? [];
     for (const st of steps) {
@@ -128,6 +130,15 @@ export async function planGoogleRoutes(
         const c = getLineColor(ln, m, td.transitLine?.color);
         const legFrom = td.stopDetails?.departureStop?.name || fromLabel;
         const legTo = td.stopDetails?.arrivalStop?.name || toLabel;
+        const depDate = new Date(cursorMs);
+        const arrDate = new Date(cursorMs + sec * 1000);
+        const depIso = td.stopDetails?.departureTime;
+        const arrIso = td.stopDetails?.arrivalTime;
+        if (arrIso && !Number.isNaN(new Date(arrIso).getTime())) {
+          cursorMs = new Date(arrIso).getTime();
+        } else {
+          cursorMs += sec * 1000;
+        }
 
         legs.push({
           m,
@@ -137,13 +148,14 @@ export async function planGoogleRoutes(
           dist,
           from: legFrom,
           to: legTo,
-          dep: formatHHMM(td.stopDetails?.departureTime, now),
-          arr: formatHHMM(td.stopDetails?.arrivalTime, etaDate),
+          dep: formatHHMM(depIso, depDate),
+          arr: formatHHMM(arrIso, arrDate),
           dir: td.headsign || legTo,
           plat: '',
           stops: td.stopDetails?.arrivalStop?.name ? [td.stopDetails.arrivalStop.name] : [],
           turns: [],
         });
+        legSecs.push(sec);
 
         legGeos.push({
           m,
@@ -166,13 +178,19 @@ export async function planGoogleRoutes(
           typeof startLat === 'number' && typeof startLon === 'number'
             ? [[round5(startLat), round5(startLon), inst, dist, gt.typ, gt.mod, '']]
             : [];
+        const stepDepDate = new Date(cursorMs);
+        cursorMs += sec * 1000;
+        const stepArrDate = new Date(cursorMs);
 
         // Merge consecutive walk/cycle steps into one leg for watch readability
         const prev = legs[legs.length - 1];
         const prevGeo = legGeos[legGeos.length - 1];
         if (prev && prevGeo && prev.m === m) {
-          prev.mins += mins;
+          const totalLegSec = (legSecs[legSecs.length - 1] ?? 0) + sec;
+          legSecs[legSecs.length - 1] = totalLegSec;
+          prev.mins = Math.max(1, Math.round(totalLegSec / 60));
           prev.dist += dist;
+          prev.arr = formatHHMM(undefined, stepArrDate);
           prev.turns.push(...turns);
           prevGeo.poly.push(...poly);
           if (poly[poly.length - 1]) prevGeo.end = poly[poly.length - 1];
@@ -185,23 +203,42 @@ export async function planGoogleRoutes(
             dist,
             from: legs.length === 0 ? fromLabel : legs[legs.length - 1]!.to,
             to: toLabel,
-            dep: formatHHMM(undefined, now),
-            arr: formatHHMM(undefined, etaDate),
+            dep: formatHHMM(undefined, stepDepDate),
+            arr: formatHHMM(undefined, stepArrDate),
             dir: inst,
             plat: '',
             stops: [],
             turns,
           });
+          legSecs.push(sec);
           legGeos.push({
             m,
             c,
             poly: poly.length > 0 ? poly : [fromCoord, toCoord],
             start: poly[0] ?? fromCoord,
             end: poly[poly.length - 1] ?? toCoord,
-            fromName: fromLabel,
+            fromName: legs.length === 1 ? fromLabel : legs[legs.length - 2]!.to,
             toName: toLabel,
           });
         }
+      }
+    }
+
+    // Fix intermediate walk/cycle leg destinations and normalize their turns (collapseStraight + arrival).
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i]!;
+      const lg = legGeos[i]!;
+      if (leg.m === 'walk' || leg.m === 'cycle') {
+        if (i + 1 < legs.length && legs[i + 1]!.from) {
+          leg.to = legs[i + 1]!.from;
+          lg.toName = leg.to;
+        }
+        const collapsed = collapseStraight(leg.turns);
+        const trimmed =
+          collapsed.length > 14
+            ? [...collapsed.slice(0, 13), collapsed[collapsed.length - 1]!]
+            : collapsed;
+        leg.turns = withArrival(trimmed, lg.end, leg.to);
       }
     }
 

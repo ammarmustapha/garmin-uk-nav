@@ -10,6 +10,7 @@ class NearbyView extends WatchUi.View {
     private var _index as Number = 0;
     private var _mq as Marquee = new Marquee();
     private var _gpsTimer as Timer.Timer? = null;
+    private var _gpsWaitTicks as Number = 0;
 
     function initialize(gps as GpsTracker) {
         View.initialize();
@@ -38,6 +39,11 @@ class NearbyView extends WatchUi.View {
         if (_gps.hasFix) {
             stopGpsWait();
             refresh();
+            return;
+        }
+        _gpsWaitTicks++;
+        if (_gpsWaitTicks % 5 == 0) {
+            _gps.refresh();
         }
     }
 
@@ -47,6 +53,8 @@ class NearbyView extends WatchUi.View {
             _status = "Waiting for GPS...";
             WatchUi.requestUpdate();
             if (_gpsTimer == null) {
+                _gpsWaitTicks = 0;
+                _gps.refresh();
                 var t = new Timer.Timer();
                 t.start(method(:onGpsWait), 1000, true);
                 _gpsTimer = t;

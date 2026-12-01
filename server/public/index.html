@@ -483,11 +483,19 @@
       const KEY_STORAGE = 'uknav_api_key';
       let mode = 'transit';
       let currentQueuedId = null;
+      let lastGps = null;
+      let favToHint = null; // { value: "lat,lon", name: "Home" }
 
       const $ = (id) => document.getElementById(id);
       const statusBar = $('statusBar');
       const keyCard = $('keyCard');
       const apiKeyInput = $('apiKeyInput');
+
+      $('toInput').addEventListener('input', () => {
+        if (favToHint && $('toInput').value.trim() !== favToHint.value) {
+          favToHint = null;
+        }
+      });
 
       apiKeyInput.value = localStorage.getItem(KEY_STORAGE) || '';
 
@@ -551,7 +559,8 @@
           (pos) => {
             const lat = pos.coords.latitude.toFixed(5);
             const lon = pos.coords.longitude.toFixed(5);
-            $('fromInput').value = `${lat},${lon}`;
+            lastGps = `${lat},${lon}`;
+            $('fromInput').value = lastGps;
             clearStatus();
           },
           () => showStatus('Could not get GPS fix. Enter a postcode or station.', 'err'),
@@ -622,7 +631,11 @@
           container.appendChild(img);
           container.appendChild(cap);
         } catch (err) {
-          container.innerHTML = `<div class="queued-meta">Preview failed: ${err.message}</div>`;
+          container.innerHTML = '';
+          const msg = document.createElement('div');
+          msg.className = 'queued-meta';
+          msg.textContent = `Preview failed: ${err.message}`;
+          container.appendChild(msg);
         }
       }
 
@@ -715,6 +728,8 @@
         showStatus('Planning route…');
         try {
           const qs = new URLSearchParams({ from, to, mode });
+          if (favToHint && favToHint.value === to) qs.set('toName', favToHint.name);
+          if (lastGps) qs.set('near', lastGps);
           const plan = await apiFetch('/api/plan?' + qs.toString());
           clearStatus();
           renderOptions(plan);
@@ -732,10 +747,13 @@
         }
         showStatus('Planning & sending to watch…');
         try {
+          const payload = { from, to, mode };
+          if (favToHint && favToHint.value === to) payload.toName = favToHint.name;
+          if (lastGps) payload.near = lastGps;
           const res = await apiFetch('/api/queue', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ from, to, mode }),
+            body: JSON.stringify(payload),
           });
           renderQueued(res.queued);
           if (res.plan) renderOptions(res.plan);
@@ -775,7 +793,9 @@
           goBtn.className = 'btn btn-sm';
           goBtn.textContent = 'Go';
           goBtn.addEventListener('click', () => {
-            $('toInput').value = `${f.lat},${f.lon}`;
+            const coord = `${f.lat},${f.lon}`;
+            $('toInput').value = coord;
+            favToHint = { value: coord, name: f.n };
             showStatus(`Destination set to ${f.n}.`, 'ok');
           });
 
@@ -810,10 +830,12 @@
         }
         showStatus('Saving favourite…');
         try {
+          const favPayload = { n, q };
+          if (lastGps) favPayload.near = lastGps;
           await apiFetch('/api/favourites', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ n, q }),
+            body: JSON.stringify(favPayload),
           });
           $('favName').value = '';
           $('favQuery').value = '';

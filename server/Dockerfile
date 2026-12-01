@@ -20,6 +20,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV DATA_DIR=/data
+ENV TZ=Europe/London
 
 RUN mkdir -p /data/tiles
 

@@ -24,6 +24,7 @@ class NavigateView extends WatchUi.View {
 
     const NAV_Z = 17;
     const WALK_MPS = 1.3f;
+    const CYCLE_MPS = 4.2f;
 
     var trip as Dictionary;
     var legIndex as Number = 0;
@@ -56,11 +57,13 @@ class NavigateView extends WatchUi.View {
     private var _depMin as Number = -1;
     private var _legStartMs as Number = 0;
     private var _arrMin as Number = -1;
+    private var _transitArrivedMs as Number = -1;
 
     // Flow
     private var _arrived as Boolean = false;
     private var _arrivedAt as String = "";
     private var _rerouting as Boolean = false;
+    private var _rerouteLeg as Number = -1;
     private var _lastRerouteMs as Number = -100000;
     private var _offMsg as String = "";
     private var _showPreview as Boolean = false;
@@ -114,6 +117,7 @@ class NavigateView extends WatchUi.View {
     private var _corRetryAt as Number = 0;
     private var _edgeReqMs as Number = -100000;
     private var _edgeFetch as Boolean = false;
+    private var _edgeAt as String? = null;
     private var _offCorridor as Boolean = false;
 
     // Off route without a connection: guide back to the nearest point of the route
@@ -322,6 +326,7 @@ class NavigateView extends WatchUi.View {
         _stopAlong = [] as Array<Float>;
         _stops = [] as Array;
         _transitAlerted = 0;
+        _transitArrivedMs = -1;
         _stopsByGps = false;
         _forceTile = true;
         _tile = null;
@@ -349,6 +354,17 @@ class NavigateView extends WatchUi.View {
             if (pts.size() < 2) {
                 pts = turnPoints();
             }
+            if (pts.size() == 0) {
+                var fallbackPt = adjacentLegPoint();
+                if (fallbackPt != null) {
+                    pts = [fallbackPt] as Array<Array<Double>>;
+                }
+            }
+            if (pts.size() == 1) {
+                // Short hub interchange walk where start == end: keep a zero-length
+                // path so arrival detection and guidance don't freeze.
+                pts = [pts[0], pts[0]] as Array<Array<Double>>;
+            }
             if (pts.size() >= 2) {
                 var path = new NavPath(pts);
                 _path = path;
@@ -369,6 +385,28 @@ class NavigateView extends WatchUi.View {
             _stopsLeft = _stops.size();
             setUpStopChain(leg, pts);
         }
+    }
+
+    private function adjacentLegPoint() as Array<Double>? {
+        if (legIndex + 1 < _legs.size()) {
+            var next = _legs[legIndex + 1];
+            if (next["p"] instanceof Array) {
+                var np = NavLogic.decodePoly(next["p"] as Array);
+                if (np.size() > 0) {
+                    return np[0];
+                }
+            }
+        }
+        if (legIndex > 0) {
+            var prev = _legs[legIndex - 1];
+            if (prev["p"] instanceof Array) {
+                var pp = NavLogic.decodePoly(prev["p"] as Array);
+                if (pp.size() > 0) {
+                    return pp[pp.size() - 1];
+                }
+            }
+        }
+        return null;
     }
 
     private function turnPoints() as Array<Array<Double>> {
@@ -562,17 +600,36 @@ class NavigateView extends WatchUi.View {
         var n = _stops.size();
         var left = n;
         _stopsByGps = false;
-        var sp = _stopPath;
-        if (fix && sp != null && _stopAlong.size() == n) {
-            var xy = sp.toXY(_gps.lat, _gps.lon);
-            var perp = sp.project(xy[0], xy[1], 0);
-            if (perp < 600.0f) {
-                left = NavLogic.stopsLeftByAlong(_stopAlong, sp.lastAlong, 120.0f);
-                _stopsByGps = true;
+
+        if (n == 0) {
+            // No intermediate stop list: track arrival by timetable instead of treating
+            // 0 stops as "already arrived".
+            var minsLeft = (_arrMin >= 0) ? NavLogic.minutesBetween(nowSec() / 60, _arrMin) : 1;
+            if (minsLeft > 1) {
+                left = -1;
+            } else if (minsLeft == 1) {
+                left = -1;
+                if (_transitAlerted < 1) {
+                    _transitAlerted = 1;
+                    alert(4);
+                    flash("Arriving soon", 6000);
+                }
+            } else {
+                left = 0;
             }
-        }
-        if (!_stopsByGps) {
-            left = NavLogic.stopsLeftByTimetable(n, _depMin, _arrMin, nowSec());
+        } else {
+            var sp = _stopPath;
+            if (fix && sp != null && _stopAlong.size() == n) {
+                var xy = sp.toXY(_gps.lat, _gps.lon);
+                var perp = sp.project(xy[0], xy[1], 0);
+                if (perp < 600.0f) {
+                    left = NavLogic.stopsLeftByAlong(_stopAlong, sp.lastAlong, 120.0f);
+                    _stopsByGps = true;
+                }
+            }
+            if (!_stopsByGps) {
+                left = NavLogic.stopsLeftByTimetable(n, _depMin, _arrMin, nowSec());
+            }
         }
         _stopsLeft = left;
 
@@ -582,15 +639,18 @@ class NavigateView extends WatchUi.View {
             flash("Next stop: get off", 6000);
         } else if (left == 0 && _transitAlerted < 2) {
             _transitAlerted = 2;
+            _transitArrivedMs = now;
             alert(4);
             flash("Get off now", 8000);
         }
 
         // Carry on into the next leg once off the train: by GPS near the next
-        // walk, or by the clock 2 min after the timetabled arrival.
+        // walk, or by the clock 2 min after the timetabled arrival. For a final
+        // transit leg, wait briefly until stopped or past arrival so "Get off" is seen.
         if (left == 0) {
             var nextReady = false;
-            if (fix && _gps.speed < 3.0f && legIndex + 1 < _legs.size()) {
+            var isLast = legIndex + 1 >= _legs.size();
+            if (!isLast && fix && _gps.speed < 3.0f) {
                 var next = _legs[legIndex + 1];
                 if (next["p"] instanceof Array) {
                     var np = NavLogic.decodePoly(next["p"] as Array);
@@ -600,10 +660,16 @@ class NavigateView extends WatchUi.View {
                     }
                 }
             }
+            if (isLast && fix && _gps.speed < 2.0f && _transitArrivedMs >= 0 && (now - _transitArrivedMs) >= 3000) {
+                nextReady = true;
+            }
             if (!nextReady && _arrMin >= 0) {
                 nextReady = NavLogic.minutesBetween(_arrMin, nowSec() / 60) >= 2;
             }
-            if (nextReady || legIndex + 1 >= _legs.size()) {
+            if (!nextReady && isLast && _arrMin < 0 && _transitArrivedMs >= 0 && (now - _transitArrivedMs) >= 15000) {
+                nextReady = true;
+            }
+            if (nextReady) {
                 finishLeg();
             }
         }
@@ -732,7 +798,8 @@ class NavigateView extends WatchUi.View {
 
     private function startReroute(now as Number) as Void {
         var end = _legEnd;
-        if (end == null) {
+        var leg = currentLeg();
+        if (end == null || leg == null) {
             return;
         }
         if (!ApiClient.isPhoneConnected()) {
@@ -740,17 +807,25 @@ class NavigateView extends WatchUi.View {
             _lastRerouteMs = now;
             return;
         }
+        var mode = (leg["m"] instanceof String && (leg["m"] as String).equals("cycle")) ? "cycle" : "walk";
         _rerouting = true;
+        _rerouteLeg = legIndex;
         _lastRerouteMs = now;
         Perf.ev("req reroute");
-        ApiClient.reroute(_gps.lat, _gps.lon, end[0], end[1], _tripId, legIndex, legTo(), corridor.haveParam(), method(:onReroute));
+        ApiClient.reroute(_gps.lat, _gps.lon, end[0], end[1], _tripId, legIndex, mode, legTo(), corridor.haveParam(), method(:onReroute));
         WatchUi.requestUpdate();
     }
 
     function onReroute(code as Number, data as Dictionary or String or Null) as Void {
         Perf.ev("resp reroute " + code);
+        var reqLeg = _rerouteLeg;
         _rerouting = false;
+        _rerouteLeg = -1;
         _lastRerouteMs = System.getTimer();
+        // Discard stale response if the view closed or the user already moved to another leg.
+        if (!_visible || reqLeg != legIndex) {
+            return;
+        }
         var leg = currentLeg();
         if (code == 200 && data instanceof Dictionary && leg != null && _isWalk) {
             var d = data as Dictionary;
@@ -758,11 +833,11 @@ class NavigateView extends WatchUi.View {
             // The new route's streets came with it: the map is right at once.
             var cor = d["cor"];
             if (cor instanceof Dictionary) {
-                corridor.addPage(cor as Dictionary);
+                var added = corridor.addPage(cor as Dictionary);
                 if (corridor.size() > 0 && corState != COR_READY) {
                     corState = COR_READY;
                 }
-                if ((cor as Dictionary)["more"] == 1) {
+                if ((cor as Dictionary)["more"] == 1 && added > 0 && !corridor.isFull()) {
                     fetchCorridorPage(null);
                 }
             }
@@ -771,6 +846,7 @@ class NavigateView extends WatchUi.View {
                 leg["p"] = d["p"];
                 if (d["dist"] != null) { leg["dist"] = d["dist"]; }
                 if (d["mins"] != null) { leg["mins"] = d["mins"]; }
+                if (d["arr"] instanceof String) { leg["arr"] = d["arr"]; }
                 enterLeg();
                 flash("New route", 3000);
                 alert(1);
@@ -808,6 +884,7 @@ class NavigateView extends WatchUi.View {
         }
         _corInFlight = true;
         _edgeFetch = at != null;
+        _edgeAt = at;
         Perf.ev(at != null ? "req nav-corridor at" : "req nav-corridor");
         ApiClient.fetchCorridor(_tripId, legIndex, at, corridor.haveParam(), method(:onCorridor));
     }
@@ -816,14 +893,18 @@ class NavigateView extends WatchUi.View {
         Perf.ev("resp nav-corridor " + code);
         _corInFlight = false;
         var wasEdge = _edgeFetch;
+        var edgeAt = _edgeAt;
         _edgeFetch = false;
+        _edgeAt = null;
         if (code == 200 && data instanceof Dictionary) {
             _corFails = 0;
             var d = data as Dictionary;
-            corridor.addPage(d);
+            var added = corridor.addPage(d);
             _corPages++;
-            if (d["more"] == 1 && _corPages < 16) {
-                fetchCorridorPage(null);
+            // Stop paging when hidden, no new cells arrived, or the watch cache is full
+            // (prevents an eviction/refetch loop on very long walks).
+            if (_visible && d["more"] == 1 && _corPages < 16 && added > 0 && !corridor.isFull()) {
+                fetchCorridorPage(wasEdge ? edgeAt : null);
             } else if (corridor.size() > 0) {
                 corState = COR_READY;
                 // The corridor replaces the raster tiles.
@@ -834,7 +915,12 @@ class NavigateView extends WatchUi.View {
                 corState = COR_FAILED;
             }
         } else {
-            _corFails++;
+            if (code == 404 && !wasEdge) {
+                // Expired/offline trip won't appear on the server: fall back immediately without retrying.
+                _corFails = 6;
+            } else {
+                _corFails++;
+            }
             _corRetryAt = System.getTimer() + (_corFails < 3 ? 5000 : 30000);
             if (corridor.size() == 0) {
                 corState = COR_FAILED; // raster tiles until a retry works
@@ -1017,16 +1103,21 @@ class NavigateView extends WatchUi.View {
             drawArrival(dc);
             return;
         }
+        var hasFlash = _flash.length() > 0 && System.getTimer() < _flashUntil;
         if (_isWalk) {
             drawWalkMap(dc);
             drawWalkBanner(dc);
+            // Draw flash pill before drawBottomStrip: drawBottomStrip uses dc.setFill()
+            // for translucency, which takes precedence over dc.setColor() on subsequent fills.
+            if (hasFlash) {
+                drawPill(dc, 7, _w / 2, _noteCy, _flash, Graphics.COLOR_WHITE, 0x1E293B);
+            }
             drawBottomStrip(dc);
         } else {
             drawTransit(dc);
-        }
-        if (_flash.length() > 0 && System.getTimer() < _flashUntil) {
-            var fy = _isWalk ? _noteCy : (_h * 80) / 100;
-            drawPill(dc, 7, _w / 2, fy, _flash, Graphics.COLOR_WHITE, 0x1E293B);
+            if (hasFlash) {
+                drawPill(dc, 7, _w / 2, (_h * 80) / 100, _flash, Graphics.COLOR_WHITE, 0x1E293B);
+            }
         }
     }
 
@@ -1155,17 +1246,23 @@ class NavigateView extends WatchUi.View {
             dc.setPenWidth(1);
         }
 
-        // Street names (placed only when the view moved or turned enough)
+        // Street names (placed only when the view moved or turned enough; skipped on
+        // static overview/leg fallback tiles whose zoom differs from z17).
         var cwx = Corridor.worldX(cLon);
         var cwy = Corridor.worldY(cLat);
         var steps2 = _steps;
-        _labKey = legIndex.toString() + "/" + _pathVer + "/" + ((steps2 != null) ? steps2.current : -1) + "/" + corridor.names.size();
-        _labX = cwx;
-        _labY = cwy;
-        _labH = hdg;
-        _labView = true;
-        labels.measure(dc);
-        _labDrawn = labels.draw(dc, cwx, cwy, hdg, _ax, _ay);
+        if (_tileStatic && !vector) {
+            _labView = false;
+            _labDrawn = 0;
+        } else {
+            _labKey = legIndex.toString() + "/" + _pathVer + "/" + ((steps2 != null) ? steps2.current : -1) + "/" + corridor.names.size();
+            _labX = cwx;
+            _labY = cwy;
+            _labH = hdg;
+            _labView = true;
+            labels.measure(dc);
+            _labDrawn = labels.draw(dc, cwx, cwy, hdg, _ax, _ay);
+        }
 
         // Walker arrow, fixed in the lower middle
         if (fix) {
@@ -1530,14 +1627,15 @@ class NavigateView extends WatchUi.View {
                 if (path == null && GeoMath.isNum(leg["dist"])) {
                     left = (leg["dist"] as Numeric).toFloat();
                 }
-                sec += (left / WALK_MPS).toNumber();
+                var mps = (leg["m"] instanceof String && (leg["m"] as String).equals("cycle")) ? CYCLE_MPS : WALK_MPS;
+                sec += (left / mps).toNumber();
                 dist += left.toNumber();
             } else {
                 if (_arrMin >= 0) {
                     var mins = NavLogic.minutesBetween(nowSec() / 60, _arrMin);
                     sec += (mins > 0) ? mins * 60 : 0;
                 }
-                if (GeoMath.isNum(leg["dist"]) && _stops.size() > 0) {
+                if (GeoMath.isNum(leg["dist"]) && _stops.size() > 0 && _stopsLeft >= 0) {
                     dist += ((leg["dist"] as Numeric).toFloat() * _stopsLeft / _stops.size()).toNumber();
                 }
             }
@@ -1583,11 +1681,16 @@ class NavigateView extends WatchUi.View {
         var big = "";
         var sub = "";
         var bigCol = Graphics.COLOR_WHITE;
-        var waiting = _depMin >= 0 && NavLogic.minutesBetween(nowSec() / 60, _depMin) > 0 && !_stopsByGps && _stopsLeft == n;
+        var waiting = _depMin >= 0 && NavLogic.minutesBetween(nowSec() / 60, _depMin) > 0 && !_stopsByGps && (n == 0 || _stopsLeft == n);
         if (waiting) {
             big = "Board";
-            sub = "Dep " + (leg["dep"] as String) + ((leg["plat"] instanceof String && (leg["plat"] as String).length() > 0) ? " · " + (leg["plat"] as String) : "") + " · ride " + n.toString() + (n == 1 ? " stop" : " stops");
-        } else if (_stopsLeft <= 0) {
+            var stopsTail = (n > 0) ? (" · ride " + n.toString() + (n == 1 ? " stop" : " stops")) : "";
+            sub = "Dep " + (leg["dep"] as String) + ((leg["plat"] instanceof String && (leg["plat"] as String).length() > 0) ? " · " + (leg["plat"] as String) : "") + stopsTail;
+        } else if (_stopsLeft < 0) {
+            var minsLeft = (_arrMin >= 0) ? NavLogic.minutesBetween(nowSec() / 60, _arrMin) : 0;
+            big = (minsLeft > 0) ? (minsLeft.toString() + " min") : "On board";
+            sub = "get off at " + dest;
+        } else if (_stopsLeft == 0) {
             big = "Get off";
             sub = "at " + dest;
             bigCol = C_OK;

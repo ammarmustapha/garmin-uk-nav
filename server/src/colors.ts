@@ -47,6 +47,7 @@ const LINE_COLORS: Record<string, string> = {
   lner: 'EF4444',
   'east midlands railway': 'C084FC',
   'cross country': 'FB7185',
+  'northern rail': '60A5FA',
   northernrail: '60A5FA',
   transpennine: '38BDF8',
   scotrail: '60A5FA',
@@ -90,9 +91,26 @@ export function getLineColor(lineName: string | undefined, mode: TransitMode, ex
   if (key && LINE_COLORS[key]) {
     return LINE_COLORS[key];
   }
-  for (const [k, v] of Object.entries(LINE_COLORS)) {
-    if (key && (key.includes(k) || k.includes(key)) && k.length >= 4) {
-      return v;
+  if (key) {
+    // Prefer the longest key contained in `key` (so "northern rail" beats "northern").
+    let bestKey = '';
+    let bestVal: string | null = null;
+    for (const [k, v] of Object.entries(LINE_COLORS)) {
+      if (k.length < 4) continue;
+      if (key.includes(k) && k.length > bestKey.length) {
+        bestKey = k;
+        bestVal = v;
+      }
+    }
+    if (bestVal) return bestVal;
+    // Only allow prefix/substring match into LINE_COLORS for meaningful names (>= 4 chars)
+    // so short route codes like "EL", "SE", or "C1" do not false-match unrelated rail lines.
+    if (key.length >= 4) {
+      for (const [k, v] of Object.entries(LINE_COLORS)) {
+        if (k.length >= 4 && k.includes(key)) {
+          return v;
+        }
+      }
     }
   }
   const normalized = normalizeHexColor(explicitHex);

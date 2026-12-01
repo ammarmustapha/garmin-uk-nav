@@ -114,11 +114,7 @@ class HomeView extends WatchUi.View {
             var f = _favs[i] as Dictionary;
             var name = (f["n"] instanceof String) ? (f["n"] as String) : "Place";
             var sub = (f["q"] instanceof String) ? (f["q"] as String) : "";
-            var dest = sub;
-            if (f["lat"] != null && f["lon"] != null) {
-                dest = (f["lat"] as Numeric).toDouble().format("%.5f") + "," + (f["lon"] as Numeric).toDouble().format("%.5f");
-            }
-            menu.addItem(new WatchUi.MenuItem(name, sub, "fav:" + name + "|" + dest, {}));
+            menu.addItem(new WatchUi.MenuItem(name, sub, "fav:" + i.toString(), {}));
         }
 
         if (!_needsKey) {
@@ -131,7 +127,7 @@ class HomeView extends WatchUi.View {
 
         menu.addItem(new WatchUi.MenuItem("Refresh", _status, "refresh", {}));
 
-        WatchUi.pushView(menu, new HomeMenuDelegate(self, _gps), WatchUi.SLIDE_UP);
+        WatchUi.pushView(menu, new HomeMenuDelegate(self, _gps, _favs), WatchUi.SLIDE_UP);
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
@@ -200,11 +196,13 @@ class HomeDelegate extends WatchUi.BehaviorDelegate {
 class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
     private var _home as HomeView;
     private var _gps as GpsTracker;
+    private var _favs as Array<Dictionary>;
 
-    function initialize(home as HomeView, gps as GpsTracker) {
+    function initialize(home as HomeView, gps as GpsTracker, favs as Array<Dictionary>) {
         Menu2InputDelegate.initialize();
         _home = home;
         _gps = gps;
+        _favs = favs;
     }
 
     function onSelect(item as WatchUi.MenuItem) as Void {
@@ -236,10 +234,17 @@ class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id.find("fav:") == 0) {
-            var rest = id.substring(4, id.length());
-            var sep = rest.find("|");
-            var dest = (sep != null) ? rest.substring(sep + 1, rest.length()) : rest;
-            var label = (sep != null) ? rest.substring(0, sep) : rest;
+            var idxStr = id.substring(4, id.length());
+            var fi = (idxStr != null) ? idxStr.toNumber() : null;
+            if (fi == null || fi < 0 || fi >= _favs.size()) {
+                return;
+            }
+            var f = _favs[fi] as Dictionary;
+            var label = (f["n"] instanceof String) ? (f["n"] as String) : "Place";
+            var dest = (f["q"] instanceof String) ? (f["q"] as String) : label;
+            if (f["lat"] != null && f["lon"] != null) {
+                dest = (f["lat"] as Numeric).toDouble().format("%.5f") + "," + (f["lon"] as Numeric).toDouble().format("%.5f");
+            }
             var rv = new RoutePickerView(_gps, dest, label, "transit");
             WatchUi.pushView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
             return;

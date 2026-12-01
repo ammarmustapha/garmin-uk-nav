@@ -1,7 +1,7 @@
 import { getLineColor } from '../colors.js';
 import { douglasPeucker, round5 } from '../geo.js';
 import type { Coord, PlanMode, TransitMode, WalkTurn } from '../types.js';
-import { collapseStraight, makeTurn, osrmMod, osrmType } from '../turns.js';
+import { collapseStraight, makeTurn, osrmMod, osrmType, withArrival } from '../turns.js';
 import { formatHHMM, type PlannedRouteCandidate } from './tfl.js';
 
 interface OsrmResponse {
@@ -82,7 +82,12 @@ export async function routeOsrmPath(
         s.maneuver?.exit,
       );
     });
-  const turns = collapseStraight(rawTurns).slice(0, 14);
+  const collapsed = collapseStraight(rawTurns);
+  // Keep at most 14 turns while always preserving the final (arrival) turn.
+  const turns =
+    collapsed.length > 14
+      ? [...collapsed.slice(0, 13), collapsed[collapsed.length - 1]!]
+      : collapsed;
   return {
     sec: Math.max(60, Math.round(route.duration ?? 60)),
     dist: Math.max(0, Math.round(route.distance ?? 0)),
@@ -112,6 +117,7 @@ export async function planOsrmRoute(
   const c = getLineColor(ln, m);
 
   const poly = path.raw.length >= 2 ? douglasPeucker(path.raw, 6, 80) : [fromCoord, toCoord];
+  const finalTurns = withArrival(turns, poly[poly.length - 1] ?? toCoord, toLabel);
 
   return [
     {
@@ -133,10 +139,10 @@ export async function planOsrmRoute(
           to: toLabel,
           dep: formatHHMM(undefined, now),
           arr: formatHHMM(undefined, eta),
-          dir: turns[0]?.[2] || `${ln} to ${toLabel}`,
+          dir: finalTurns[0]?.[2] || `${ln} to ${toLabel}`,
           plat: '',
           stops: [],
-          turns,
+          turns: finalTurns,
         },
       ],
       legGeos: [

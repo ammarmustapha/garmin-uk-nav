@@ -126,10 +126,19 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Watch home screen (Budget <= 3 KB) ---
   app.get('/api/home', async (c) => {
-    const [favs, queued] = await Promise.all([
+    const [favs, rawQueued] = await Promise.all([
       store.listFavourites(),
       store.getQueuedTrip(),
     ]);
+    // Drop expired queued trips so the watch doesn't show a stale entry that 404s on tap.
+    let queued = rawQueued;
+    if (queued) {
+      const existing = await store.getTrip(queued.id);
+      if (!existing) {
+        queued = null;
+        await store.clearQueuedTrip().catch(() => {});
+      }
+    }
     return c.json(enforceHomeBudget({ favs, queued }));
   });
 
@@ -314,7 +323,8 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
   app.get('/api/reroute', async (c) => {
     const from = parseLatLon(c.req.query('from') ?? '');
     const tripId = (c.req.query('trip') ?? '').trim();
-    const legIndex = Number.parseInt(c.req.query('leg') ?? '-1', 10);
+    const parsedLeg = Number.parseInt(c.req.query('leg') ?? '-1', 10);
+    const legIndex = Number.isFinite(parsedLeg) ? parsedLeg : -1;
     const stored = tripId ? await store.getTrip(tripId) : null;
     const storedLeg = stored && legIndex >= 0 ? stored.legGeos[legIndex] : undefined;
     const to = parseLatLon(c.req.query('to') ?? '') ?? storedLeg?.end ?? null;
@@ -419,7 +429,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Send-to-Watch Queue ---
   app.post('/api/queue', async (c) => {
-    let body: { tripId?: string; from?: string; to?: string; mode?: string; near?: string };
+    let body: { tripId?: string; from?: string; to?: string; toName?: string; mode?: string; near?: string };
     try {
       body = await c.req.json();
     } catch {
@@ -460,6 +470,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       googleMapsApiKey: config.googleMapsApiKey,
       fetchImpl,
       near: parseLatLon(typeof body.near === 'string' ? body.near : ''),
+      toName: typeof body.toName === 'string' ? body.toName : undefined,
     });
 
     if (!result || !result.primarySummary) {

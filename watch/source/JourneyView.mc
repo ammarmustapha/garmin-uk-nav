@@ -228,10 +228,17 @@ class JourneyView extends WatchUi.View {
             var sArr = stops as Array;
             detail2 = sArr.size().toString() + " stops · get off " + (sArr[sArr.size() - 1] as String);
         } else if (turns instanceof Array && (turns as Array).size() > 0) {
-            var t0 = (turns as Array)[nextTurnIndex(leg)] as Array;
+            var tArr = turns as Array;
+            var ti = nextTurnIndex(leg);
+            var t0 = tArr[ti] as Array;
             if (t0.size() >= 4) {
                 var liveDist = gps.getDistanceToTarget();
-                var dm = (liveDist != null) ? GeoMath.formatDist(liveDist) : GeoMath.formatDist(t0[3] as Numeric);
+                // turn[3] is the distance *after* that turn; without live GPS use the
+                // preceding turn's distance (which is the leg distance *to* turn `ti`).
+                var fallbackM = (ti > 0 && (tArr[ti - 1] as Array).size() >= 4)
+                    ? ((tArr[ti - 1] as Array)[3] as Numeric)
+                    : (t0[3] as Numeric);
+                var dm = (liveDist != null) ? GeoMath.formatDist(liveDist) : GeoMath.formatDist(fallbackM);
                 detail2 = dm + " · " + (t0[2] as String);
             }
         } else if (dir.length() > 0) {

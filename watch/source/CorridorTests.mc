@@ -145,3 +145,18 @@ function testCorridorStreetNames(logger as Test.Logger) as Boolean {
     Test.assertEqual(m.crossings([ox + 120.0d, ox + 120.0d], [oy + 250.0d, oy + 10.0d], ["Park Ln"], 2).size(), 0);
     return true;
 }
+
+(:test)
+function testCorridorMaxCellsCap(logger as Test.Logger) as Boolean {
+    var m = new CorridorMap();
+    var cells = [] as Array;
+    for (var i = 0; i < CorridorMap.MAX_CELLS + 10; i++) {
+        cells.add([65500 + i, 43700, ""]);
+    }
+    m.addPage({ "z" => 17, "c" => cells, "more" => 0 });
+    Test.assertEqual(m.size(), CorridorMap.MAX_CELLS);
+    Test.assert(m.isFull());
+    // Bounded have= query length for BLE/HTTPS safety (80 cells * ~9 chars + commas < 850 chars)
+    Test.assert(m.haveParam().length() < 900);
+    return true;
+}
