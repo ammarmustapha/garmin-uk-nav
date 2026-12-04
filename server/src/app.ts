@@ -109,9 +109,10 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       await next();
       const path = new URL(c.req.url).pathname;
       if (path === '/api/health') return;
-      const len = c.res.headers.get('content-length');
+      const res = c.res as unknown as { headers: { get(name: string): string | null }; status: number };
+      const len = res.headers.get('content-length');
       console.log(
-        requestLogLine(c.req.method, path, c.res.status, len ? Number(len) : null, performance.now() - t0, c.req.header('user-agent') ?? null),
+        requestLogLine(c.req.method, path, res.status, len ? Number(len) : null, performance.now() - t0, c.req.header('user-agent') ?? null),
       );
     });
   }
