@@ -140,7 +140,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.10', storage: store.backend });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.11', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -200,6 +200,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       googleMapsApiKey: config.googleMapsApiKey,
       fetchImpl,
       near: parseLatLon(c.req.query('near') ?? ''),
+      fromName: c.req.query('fromName') ?? undefined,
       toName: c.req.query('toName') ?? undefined,
       pref,
     });
@@ -526,7 +527,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Send-to-Watch Queue ---
   app.post('/api/queue', async (c) => {
-    let body: { tripId?: string; from?: string; to?: string; toName?: string; mode?: string; pref?: string; near?: string };
+    let body: { tripId?: string; from?: string; fromName?: string; to?: string; toName?: string; mode?: string; pref?: string; near?: string };
     try {
       body = await c.req.json();
     } catch {
@@ -570,6 +571,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       googleMapsApiKey: config.googleMapsApiKey,
       fetchImpl,
       near: parseLatLon(typeof body.near === 'string' ? body.near : ''),
+      fromName: typeof body.fromName === 'string' ? body.fromName : undefined,
       toName: typeof body.toName === 'string' ? body.toName : undefined,
       pref,
     });

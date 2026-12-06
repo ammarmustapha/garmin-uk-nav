@@ -747,7 +747,7 @@
         <img src="/icon.svg" alt="" width="30" height="30" />
         <div>
           <h1>Garmin UK Nav</h1>
-          <small>Send to Watch • <span id="appVer">v0.3.10</span></small>
+          <small>Send to Watch • <span id="appVer">v0.3.11</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -1109,6 +1109,13 @@
           list.innerHTML = '<div class="queued-meta">No routes found.</div>';
           return;
         }
+        if (plan.from || plan.to) {
+          const ep = document.createElement('div');
+          ep.className = 'queued-meta';
+          ep.style.padding = '2px 4px';
+          ep.textContent = plan.from ? `${plan.from} → ${plan.to}` : `To: ${plan.to}`;
+          list.appendChild(ep);
+        }
         plan.opts.forEach((opt) => {
           const card = document.createElement('div');
           card.className = 'opt-card';
@@ -1190,9 +1197,18 @@
         });
       }
 
+      function getNearCoord() {
+        const homeCoord = placesState.home ? `${placesState.home.lat},${placesState.home.lon}` : '';
+        const fromCoord = fromPick && LATLON_RE.test(fromPick.q || '') ? fromPick.q : '';
+        return lastGps || fromCoord || homeCoord;
+      }
+
       function resolveFromInput() {
         const raw = $('fromInput').value.trim();
-        return fromPick && fromPick.display === raw ? fromPick.q : raw;
+        if (fromPick && fromPick.display === raw) {
+          return { from: fromPick.q, fromName: fromPick.display };
+        }
+        return { from: raw, fromName: '' };
       }
 
       function resolveToInput() {
@@ -1204,7 +1220,7 @@
       }
 
       $('planBtn').addEventListener('click', async () => {
-        const from = resolveFromInput();
+        const { from, fromName } = resolveFromInput();
         const { to, toName } = resolveToInput();
         if (!from || !to) {
           showStatus('Enter both From and To locations.', 'err');
@@ -1214,8 +1230,10 @@
         try {
           const qs = new URLSearchParams({ from, to, mode });
           if (mode === 'transit') qs.set('pref', routePref);
+          if (fromName) qs.set('fromName', fromName);
           if (toName) qs.set('toName', toName);
-          if (lastGps) qs.set('near', lastGps);
+          const nearCoord = getNearCoord();
+          if (nearCoord) qs.set('near', nearCoord);
           const plan = await apiFetch('/api/plan?' + qs.toString());
           clearStatus();
           renderOptions(plan);
@@ -1225,7 +1243,7 @@
       });
 
       $('sendBtn').addEventListener('click', async () => {
-        const from = resolveFromInput();
+        const { from, fromName } = resolveFromInput();
         const { to, toName } = resolveToInput();
         if (!from || !to) {
           showStatus('Enter both From and To locations.', 'err');
@@ -1235,8 +1253,10 @@
         try {
           const payload = { from, to, mode };
           if (mode === 'transit') payload.pref = routePref;
+          if (fromName) payload.fromName = fromName;
           if (toName) payload.toName = toName;
-          if (lastGps) payload.near = lastGps;
+          const nearCoord = getNearCoord();
+          if (nearCoord) payload.near = nearCoord;
           const res = await apiFetch('/api/queue', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1472,7 +1492,8 @@
         showFavStatus(`Saving ${label}…`);
         try {
           const favPayload = { n, q };
-          if (lastGps) favPayload.near = lastGps;
+          const nearCoord = getNearCoord();
+          if (nearCoord) favPayload.near = nearCoord;
           const saved = await apiFetch(slot ? `/api/places/${slot}` : '/api/favourites', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1585,11 +1606,19 @@
               sub.textContent = item.sub;
               btn.appendChild(sub);
             }
-            btn.addEventListener('pointerdown', (e) => {
+            let downX = 0;
+            let downY = 0;
+            btn.addEventListener('mousedown', (e) => {
               e.preventDefault();
+            });
+            btn.addEventListener('pointerdown', (e) => {
+              downX = e.clientX;
+              downY = e.clientY;
+            });
+            btn.addEventListener('click', (e) => {
+              if (Math.hypot(e.clientX - downX, e.clientY - downY) > 14 && downX !== 0) return;
               choose(item);
             });
-            btn.addEventListener('click', () => choose(item));
             listEl.appendChild(btn);
           });
           listEl.classList.remove('hidden');
@@ -1604,8 +1633,7 @@
           controller = new AbortController();
           try {
             const qs = new URLSearchParams({ q: raw, scope: 'web' });
-            const homeCoord = placesState.home ? `${placesState.home.lat},${placesState.home.lon}` : '';
-            const nearCoord = lastGps || (fromPick && LATLON_RE.test(fromPick.q) ? fromPick.q : '') || homeCoord;
+            const nearCoord = getNearCoord();
             if (nearCoord) qs.set('near', nearCoord);
             const res = await fetch('/api/suggest?' + qs.toString(), {
               headers: authHeaders(),
@@ -1629,7 +1657,23 @@
             close();
             return;
           }
-          timer = setTimeout(() => fetchSuggestions(raw), 180);
+          timer = setTimeout(() => fetchSuggestions(raw), 240);
+        });
+
+        input.addEventListener('focus', () => {
+          const raw = input.value.trim();
+          if (raw.length >= 2 && !LATLON_RE.test(raw) && !items.length) {
+            clearTimeout(timer);
+            timer = setTimeout(() => fetchSuggestions(raw), 120);
+          }
+        });
+
+        let touchingList = false;
+        listEl.addEventListener('pointerdown', () => { touchingList = true; });
+        window.addEventListener('pointerup', () => {
+          if (touchingList) {
+            setTimeout(() => { touchingList = false; }, 180);
+          }
         });
 
         input.addEventListener('keydown', (e) => {
@@ -1649,7 +1693,9 @@
         });
 
         input.addEventListener('blur', () => {
-          setTimeout(close, 150);
+          setTimeout(() => {
+            if (!touchingList) close();
+          }, 220);
         });
       }
 

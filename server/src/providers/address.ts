@@ -2,7 +2,14 @@ import { readMvtLayer } from '../mvt.js';
 import { haversineMeters, round5 } from '../geo.js';
 import type { Coord } from '../types.js';
 import { normalizePlaceName } from './geocode.js';
-import { looksLikePostcodePrefix, suggestPlacesUK, type SuggestKind, type Suggestion } from './suggest.js';
+import { isCategoryQuery, searchLocalTilePois } from './localPoi.js';
+import {
+  looksLikePostcodePrefix,
+  suggestPostcodes,
+  suggestStations,
+  type SuggestKind,
+  type Suggestion,
+} from './suggest.js';
 
 export interface WebSuggestion extends Suggestion {
   /** Secondary address line (street, area, postcode) so multiple branches are clearly distinguished. */
@@ -602,24 +609,62 @@ export async function suggestPlacesWebUK(
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { s: hit.val };
 
   const pcPrefix = looksLikePostcodePrefix(q);
+  const isCat = isCategoryQuery(q);
 
-  // Run Photon (limit=15, keeps multiple branches) + existing watch suggest (postcodes & TfL stations) in parallel
+  const prettyCategory = (sub: string, cls: string): string => {
+    const raw = (sub || cls || '').replace(/_/g, ' ').trim();
+    if (!raw || raw === 'shop') return 'Shop';
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  };
+
+  // 1. Ultra-fast keyless local 4.5x4.5km OpenFreeMap POI search (ZERO rate limits,
+  //    finds every nearby Tesco Express, Sainsbury's Local, Costa, cafe, supermarket, etc.)
+  const localPoiPromise =
+    near && !pcPrefix
+      ? searchLocalTilePois(q, near, fetchImpl, 12).then((hits) =>
+          hits.map((h) => {
+            const cat = prettyCategory(h.sub, h.cls);
+            const subParts = [h.road, cat].filter(Boolean);
+            const full = h.road && !h.name.toLowerCase().includes(h.road.toLowerCase())
+              ? `${h.name}, ${h.road}`
+              : h.name;
+            return {
+              coord: [h.lat, h.lon] as Coord,
+              distM: h.distM,
+              richness: 10 + (h.road ? 2 : 0),
+              item: {
+                l: h.name,
+                ...(subParts.length ? { sub: subParts.join(' · ') } : {}),
+                dist: formatDistLabel(h.distM),
+                full,
+                q: `${h.lat.toFixed(5)},${h.lon.toFixed(5)}`,
+                k: 'o' as SuggestKind,
+              },
+            };
+          }),
+        )
+      : Promise.resolve([] as Array<{ item: WebSuggestion; coord: Coord; distM: number; richness: number }>);
+
+  // 2. Single Photon call (never double-call Photon!) with strong local bias + Nominatim fallback
   const photonPromise = (async () => {
-    if (pcPrefix) return [] as Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number }>;
+    if (pcPrefix || (isCat && near)) {
+      return [] as Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number }>;
+    }
     try {
       const url = new URL('https://photon.komoot.io/api/');
       url.searchParams.set('q', q);
-      url.searchParams.set('limit', '15');
+      url.searchParams.set('limit', '20');
       url.searchParams.set('bbox', '-8.7,49.8,1.8,60.9');
       if (near) {
         url.searchParams.set('lat', String(round5(near[0])));
         url.searchParams.set('lon', String(round5(near[1])));
+        url.searchParams.set('location_bias_scale', '0.9');
       }
       const res = await fetchImpl(url.toString(), {
-        headers: { 'User-Agent': UA },
-        signal: AbortSignal.timeout(3500),
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+        signal: AbortSignal.timeout(3200),
       });
-      if (!res.ok) return [];
+      if (!res.ok) throw new Error(`photon_${res.status}`);
       const data = (await res.json()) as PhotonWebResp;
       const list: Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number }> = [];
       for (const f of data.features ?? []) {
@@ -632,9 +677,10 @@ export async function suggestPlacesWebUK(
         if (!parts) continue;
         const coord: Coord = [round5(c[1]), round5(c[0])];
         const distM = near ? haversineMeters(near, coord) : null;
-        const full = parts.areaShort && !parts.title.toLowerCase().includes(parts.areaShort.toLowerCase())
-          ? `${parts.title}, ${parts.areaShort}`
-          : parts.title;
+        const full =
+          parts.areaShort && !parts.title.toLowerCase().includes(parts.areaShort.toLowerCase())
+            ? `${parts.title}, ${parts.areaShort}`
+            : parts.title;
         list.push({
           coord,
           distM,
@@ -651,36 +697,118 @@ export async function suggestPlacesWebUK(
       }
       return list;
     } catch {
-      return [];
+      // Fallback to Nominatim if Photon rate-limits or errors out
+      try {
+        const u = new URL('https://nominatim.openstreetmap.org/search');
+        u.searchParams.set('format', 'jsonv2');
+        u.searchParams.set('addressdetails', '1');
+        u.searchParams.set('countrycodes', 'gb');
+        u.searchParams.set('q', q);
+        u.searchParams.set('limit', '12');
+        if (near) {
+          const dLat = 0.12;
+          const dLon = 0.18;
+          u.searchParams.set(
+            'viewbox',
+            [near[1] - dLon, near[0] + dLat, near[1] + dLon, near[0] - dLat].map((x) => x.toFixed(4)).join(','),
+          );
+        }
+        const res = await fetchImpl(u.toString(), {
+          headers: { 'User-Agent': UA, Accept: 'application/json' },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (!res.ok) return [];
+        const rows = (await res.json()) as Array<{
+          lat?: string;
+          lon?: string;
+          name?: string;
+          display_name?: string;
+          address?: NominatimAddress;
+        }>;
+        const list: Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number }> = [];
+        for (const r of Array.isArray(rows) ? rows : []) {
+          const lat = Number.parseFloat(r.lat ?? '');
+          const lon = Number.parseFloat(r.lon ?? '');
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          const a = r.address ?? {};
+          const title =
+            (r.name ?? '').trim() ||
+            [a.house_number, a.road].filter(Boolean).join(' ').trim() ||
+            (r.display_name ?? '').split(',')[0]?.trim() ||
+            '';
+          if (!title) continue;
+          const streetLine = [a.house_number, a.road].filter(Boolean).join(' ').trim();
+          const area = (a.suburb ?? a.neighbourhood ?? a.town ?? a.city ?? '').trim();
+          const pc = (a.postcode ?? '').trim().toUpperCase();
+          const subParts = [streetLine && streetLine.toLowerCase() !== title.toLowerCase() ? streetLine : '', area, pc].filter(Boolean);
+          const coord: Coord = [round5(lat), round5(lon)];
+          const distM = near ? haversineMeters(near, coord) : null;
+          const full = area && !title.toLowerCase().includes(area.toLowerCase()) ? `${title}, ${area}` : title;
+          list.push({
+            coord,
+            distM,
+            richness: (pc ? 2 : 0) + (a.road ? 2 : 0) + (area ? 1 : 0),
+            item: {
+              l: title,
+              ...(subParts.length ? { sub: subParts.join(', ') } : {}),
+              ...(distM !== null ? { dist: formatDistLabel(distM) } : {}),
+              full,
+              q: `${coord[0].toFixed(5)},${coord[1].toFixed(5)}`,
+              k: 'o' as SuggestKind,
+            },
+          });
+        }
+        return list;
+      } catch {
+        return [];
+      }
     }
   })();
 
-  const basePromise = suggestPlacesUK(q, fetchImpl, {
-    near,
-    tflAppKey: options.tflAppKey,
-  });
+  // 3. Postcodes (only for postcode prefixes) + TfL stations (skip stations for pure category queries)
+  const postcodesPromise = pcPrefix ? suggestPostcodes(q, fetchImpl, near) : Promise.resolve([] as Suggestion[]);
+  const stationsPromise =
+    isCat || pcPrefix
+      ? Promise.resolve([] as Suggestion[])
+      : suggestStations(q, fetchImpl, near, options.tflAppKey ?? '');
 
-  const [photonRaw, baseRes] = await Promise.all([photonPromise, basePromise]);
+  const [localPois, photonRaw, postcodes, stations] = await Promise.all([
+    localPoiPromise,
+    photonPromise,
+    postcodesPromise,
+    stationsPromise,
+  ]);
 
-  // Spatially deduplicate branches with the same name within 400 m (keeps separate stores/branches!)
-  const dedupedPhoton: typeof photonRaw = [];
-  for (const cand of photonRaw) {
+  // Combine local POIs + Photon/Nominatim results, deduplicating nearby duplicates
+  // (preferring Photon/Nominatim metadata if it has a postcode within 150 m of a local POI)
+  const combined: Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number; local?: boolean }> = [
+    ...localPois.map((p) => ({ ...p, local: true })),
+    ...photonRaw.map((p) => ({ ...p, local: false })),
+  ];
+
+  // Sort closest-first when caller location is known so nearby branches win!
+  if (near) {
+    combined.sort((a, b) => (a.distM ?? 1e9) - (b.distM ?? 1e9));
+  }
+
+  const dedupedPlaces: typeof combined = [];
+  for (const cand of combined) {
     const norm = normalizePlaceName(cand.item.l);
-    const dupIdx = dedupedPhoton.findIndex(
-      (ex) => normalizePlaceName(ex.item.l) === norm && haversineMeters(ex.coord, cand.coord) < 400,
+    const dedupDist = cand.local ? 150 : 350;
+    const dupIdx = dedupedPlaces.findIndex(
+      (ex) => normalizePlaceName(ex.item.l) === norm && haversineMeters(ex.coord, cand.coord) < dedupDist,
     );
     if (dupIdx >= 0) {
-      if (cand.richness > dedupedPhoton[dupIdx]!.richness) {
-        dedupedPhoton[dupIdx] = cand;
+      // If the duplicate has a richer address (e.g., postcode from Photon) and is basically the same spot, enrich sub!
+      const existing = dedupedPlaces[dupIdx]!;
+      if (!existing.item.sub && cand.item.sub) {
+        existing.item = { ...existing.item, sub: cand.item.sub };
+      } else if (cand.item.sub && existing.local && !cand.local && /\b[A-Z]{1,2}\d/.test(cand.item.sub)) {
+        existing.item = { ...existing.item, sub: cand.item.sub };
       }
       continue;
     }
-    dedupedPhoton.push(cand);
-  }
-
-  // Sort closest-first when caller location is known
-  if (near) {
-    dedupedPhoton.sort((a, b) => (a.distM ?? 1e9) - (b.distM ?? 1e9));
+    dedupedPlaces.push(cand);
   }
 
   const out: WebSuggestion[] = [];
@@ -698,28 +826,30 @@ export async function suggestPlacesWebUK(
     addedCoords.push({ norm: normalizePlaceName(s.l), coord });
   };
 
-  // Postcodes first if postcode prefix; TfL stations first if station query
-  for (const s of baseRes.s) {
-    if (s.k === 'p' || s.k === 't') {
-      addBase(s);
-    }
+  // Postcodes first if postcode prefix
+  for (const s of postcodes) addBase(s);
+
+  // TfL stations: only put stations ahead of local POIs when query actually matches a station
+  // well (e.g. "King's Cross", "Victoria", "East Croydon"), capped at 3 so local shops shine too!
+  const normQ = normalizePlaceName(q);
+  const matchingStations = stations.filter((s) => {
+    const ns = normalizePlaceName(s.l);
+    return ns.includes(normQ) || normQ.includes(ns);
+  });
+  for (const s of matchingStations.slice(0, localPois.length > 0 ? 2 : 4)) {
+    addBase(s);
   }
 
-  // Add distance-sorted Photon branches/addresses
-  for (const p of dedupedPhoton) {
+  // Add distance-sorted local POIs & Photon/Nominatim branches/addresses
+  for (const p of dedupedPlaces) {
     if (out.length >= 10) break;
     const norm = normalizePlaceName(p.item.l);
-    const alreadyStation = addedCoords.some(
-      (a) => a.norm === norm && (!a.coord || haversineMeters(a.coord, p.coord) < 400),
+    const alreadyAdded = addedCoords.some(
+      (a) => a.norm === norm && (!a.coord || haversineMeters(a.coord, p.coord) < 300),
     );
-    if (alreadyStation) continue;
+    if (alreadyAdded) continue;
     out.push(p.item);
     addedCoords.push({ norm, coord: p.coord });
-  }
-
-  // If Photon returned nothing, fall back to baseRes 'o' items
-  if (out.length === 0) {
-    for (const s of baseRes.s) addBase(s);
   }
 
   const finalList = out.slice(0, 10);

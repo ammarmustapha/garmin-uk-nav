@@ -81,6 +81,7 @@ export interface PlanOption {
 }
 
 export interface PlanResponse {
+  from?: string;
   to: string;
   opts: PlanOption[];
 }
