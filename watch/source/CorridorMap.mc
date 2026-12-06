@@ -528,12 +528,16 @@ class CorridorMap {
         var ss = s * scale;
         var segs = 0;
         // Two passes: roads and rail, then paths on top. Colours/widths per class.
-        var widths = (scale < 0.7f) ? ([4, 3, 1, 1] as Array<Number>) : ([6, 4, 2, 2] as Array<Number>);
+        // When zoomed far out (<0.5x), skip tiny footpaths and cap road segments for speed.
+        var widths = (scale < 0.45f)
+            ? ([2, 1, 1, 1] as Array<Number>)
+            : ((scale < 0.75f) ? ([4, 3, 1, 1] as Array<Number>) : ([6, 4, 2, 2] as Array<Number>));
         var colors = [0x9AA8BD, 0x5E6C82, 0x4F6A70, 0x6B5BA6] as Array<Number>;
-        for (var pass = 0; pass < 2; pass++) {
+        var maxPass = (scale < 0.5f) ? 1 : 2;
+        for (var pass = 0; pass < maxPass; pass++) {
             for (var i = 0; i < cx.size(); i++) {
-                // Frame budget (watchdog): roads always; footpaths stop at MAX_SEGS
-                if (segs >= MAX_SEGS && pass == 1) {
+                // Frame budget (watchdog): roads always at 1x; cap footpaths and wide zoom-outs
+                if (segs >= MAX_SEGS && (pass == 1 || scale < 0.5f)) {
                     break;
                 }
                 var ox = (cx[i] * Corridor.CELL_PX).toDouble();
