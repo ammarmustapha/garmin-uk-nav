@@ -622,6 +622,10 @@
       height: 100%;
     }
 
+    #pinMap .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(94%) contrast(92%);
+    }
+
     .map-pin-center {
       position: absolute;
       left: 50%;
@@ -1648,9 +1652,8 @@
           const L = await loadLeaflet();
           if (!pinMap) {
             pinMap = L.map('pinMap', { zoomControl: true, attributionControl: false }).setView([initLat, initLon], 15);
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
               maxZoom: 19,
-              subdomains: 'abcd',
             }).addTo(pinMap);
             pinMap.on('moveend', scheduleMapReverse);
             pinMap.on('click', (ev) => {
