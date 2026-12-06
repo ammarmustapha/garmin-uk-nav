@@ -286,8 +286,8 @@
 
     .suggest-item {
       width: 100%;
-      min-height: 44px;
-      padding: 10px 12px;
+      min-height: 46px;
+      padding: 9px 12px;
       border: 0;
       border-bottom: 1px solid var(--border);
       background: transparent;
@@ -296,10 +296,38 @@
       font-size: 14px;
       text-align: left;
       display: flex;
+      flex-direction: column;
+      gap: 2px;
+      cursor: pointer;
+    }
+
+    .suggest-top {
+      width: 100%;
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      cursor: pointer;
+    }
+
+    .suggest-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .suggest-dist {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .suggest-sub {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .suggest-item:last-child {
@@ -719,7 +747,7 @@
         <img src="/icon.svg" alt="" width="30" height="30" />
         <div>
           <h1>Garmin UK Nav</h1>
-          <small>Send to Watch • <span id="appVer">v0.3.8</span></small>
+          <small>Send to Watch • <span id="appVer">v0.3.9</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -1519,16 +1547,38 @@
             btn.setAttribute('role', 'option');
             btn.setAttribute('aria-selected', 'false');
 
+            const top = document.createElement('div');
+            top.className = 'suggest-top';
+
             const lbl = document.createElement('span');
             lbl.className = 'suggest-label';
             lbl.textContent = item.l;
 
+            const meta = document.createElement('span');
+            meta.className = 'suggest-meta';
+
+            if (item.dist) {
+              const dist = document.createElement('span');
+              dist.className = 'suggest-dist';
+              dist.textContent = item.dist;
+              meta.appendChild(dist);
+            }
+
             const kind = document.createElement('span');
             kind.className = `suggest-kind k-${item.k || 'o'}`;
             kind.textContent = KIND_LABELS[item.k] || 'Place';
+            meta.appendChild(kind);
 
-            btn.appendChild(lbl);
-            btn.appendChild(kind);
+            top.appendChild(lbl);
+            top.appendChild(meta);
+            btn.appendChild(top);
+
+            if (item.sub) {
+              const sub = document.createElement('span');
+              sub.className = 'suggest-sub';
+              sub.textContent = item.sub;
+              btn.appendChild(sub);
+            }
             btn.addEventListener('pointerdown', (e) => {
               e.preventDefault();
               choose(item);
@@ -1548,7 +1598,8 @@
           controller = new AbortController();
           try {
             const qs = new URLSearchParams({ q: raw, scope: 'web' });
-            if (lastGps) qs.set('near', lastGps);
+            const nearCoord = lastGps || (fromPick && LATLON_RE.test(fromPick.q) ? fromPick.q : '');
+            if (nearCoord) qs.set('near', nearCoord);
             const res = await fetch('/api/suggest?' + qs.toString(), {
               headers: authHeaders(),
               signal: controller.signal,
@@ -1596,18 +1647,21 @@
       }
 
       attachAutocomplete($('fromInput'), $('fromSuggest'), (item) => {
-        $('fromInput').value = item.l;
-        fromPick = { display: item.l, q: item.q };
+        const display = item.full || item.l;
+        $('fromInput').value = display;
+        fromPick = { display, q: item.q };
       });
 
       attachAutocomplete($('toInput'), $('toSuggest'), (item) => {
-        $('toInput').value = item.l;
-        favToHint = { value: item.l, q: item.q, name: item.l };
+        const display = item.full || item.l;
+        $('toInput').value = display;
+        favToHint = { value: display, q: item.q, name: display };
       });
 
       attachAutocomplete($('favQuery'), $('favQuerySuggest'), (item) => {
-        $('favQuery').value = item.l;
-        favQueryPick = { display: item.l, q: item.q };
+        const display = item.full || item.l;
+        $('favQuery').value = display;
+        favQueryPick = { display, q: item.q };
       });
 
       syncPlaceFormUI();

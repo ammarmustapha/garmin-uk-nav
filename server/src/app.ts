@@ -23,7 +23,7 @@ import {
   withNavGeometry,
 } from './nav.js';
 import { geocodeUK } from './providers/geocode.js';
-import { isFullUkPostcode, lookupPostcodeAddressesUK, reverseGeocodeUK } from './providers/address.js';
+import { reverseGeocodeUK, suggestPlacesWebUK } from './providers/address.js';
 import { planUkJourney } from './providers/planner.js';
 import { suggestPlacesUK } from './providers/suggest.js';
 import { getTflNearby } from './providers/tfl.js';
@@ -140,7 +140,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.8', storage: store.backend });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.9', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -216,14 +216,14 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     const q = (c.req.query('q') ?? '').trim();
     if (q.length < 2) return c.json({ s: [] });
     const scope = (c.req.query('scope') ?? '').trim().toLowerCase();
-    if (scope === 'web' && isFullUkPostcode(q)) {
-      const addrs = await lookupPostcodeAddressesUK(q, fetchImpl, {
+    if (scope === 'web') {
+      const res = await suggestPlacesWebUK(q, fetchImpl, {
+        near: parseLatLon(c.req.query('near') ?? ''),
+        tflAppKey: config.tflAppKey,
         idealPostcodesApiKey: (process.env.IDEAL_POSTCODES_API_KEY ?? '').trim() || undefined,
         getAddressApiKey: (process.env.GETADDRESS_API_KEY ?? '').trim() || undefined,
       });
-      if (addrs.length > 0) {
-        return c.json({ s: addrs, fullPostcode: true });
-      }
+      return c.json(res);
     }
     const res = await suggestPlacesUK(q, fetchImpl, {
       near: parseLatLon(c.req.query('near') ?? ''),

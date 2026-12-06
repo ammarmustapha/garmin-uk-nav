@@ -1,6 +1,17 @@
 import { readMvtLayer } from '../mvt.js';
-import { round5 } from '../geo.js';
-import type { Suggestion } from './suggest.js';
+import { haversineMeters, round5 } from '../geo.js';
+import type { Coord } from '../types.js';
+import { normalizePlaceName } from './geocode.js';
+import { looksLikePostcodePrefix, suggestPlacesUK, type SuggestKind, type Suggestion } from './suggest.js';
+
+export interface WebSuggestion extends Suggestion {
+  /** Secondary address line (street, area, postcode) so multiple branches are clearly distinguished. */
+  sub?: string;
+  /** Human distance from user's location or From point, e.g. "1.5 km" or "650 m". */
+  dist?: string;
+  /** Full unambiguous display text when selected (e.g. "TK Maxx, Croydon"). */
+  full?: string;
+}
 
 const UA = 'garmin-uk-nav/0.3.6 (self-hosted UK transit watch backend)';
 const FULL_POSTCODE_RE = /^([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})$/i;
@@ -496,3 +507,225 @@ export async function lookupPostcodeAddressesUK(
     return [];
   }
 }
+
+// --- Rich web search-as-you-type: keeps multiple branches, shows full address & distance ---
+
+const webSuggestCache = new Map<string, { at: number; val: WebSuggestion[] }>();
+
+function formatDistLabel(meters: number): string {
+  if (meters < 1000) return `${Math.max(50, Math.round(meters / 10) * 10)} m`;
+  if (meters < 10000) return `${(meters / 1000).toFixed(1)} km`;
+  return `${Math.round(meters / 1000)} km`;
+}
+
+interface PhotonWebProps {
+  name?: string;
+  housenumber?: string;
+  street?: string;
+  locality?: string;
+  district?: string;
+  city?: string;
+  county?: string;
+  postcode?: string;
+  countrycode?: string;
+  type?: string;
+  osm_key?: string;
+}
+
+interface PhotonWebResp {
+  features?: Array<{
+    geometry?: { coordinates?: [number, number] };
+    properties?: PhotonWebProps;
+  }>;
+}
+
+function buildPhotonParts(p: PhotonWebProps): { title: string; sub: string; areaShort: string } | null {
+  const rawName = (p.name ?? '').trim();
+  const num = (p.housenumber ?? '').trim();
+  const street = (p.street ?? '').trim();
+  const streetLine = num && street ? `${num} ${street}` : street;
+  const title = rawName || streetLine;
+  if (!title) return null;
+
+  const district = (p.district ?? '').trim();
+  const locality = (p.locality ?? '').trim();
+  const city = (p.city ?? '').trim();
+  const postcode = (p.postcode ?? '').trim().toUpperCase();
+
+  const subParts: string[] = [];
+  const pushUnique = (s: string) => {
+    if (!s) return;
+    const low = s.toLowerCase();
+    if (title.toLowerCase() === low) return;
+    if (subParts.some((x) => x.toLowerCase() === low || x.toLowerCase().includes(low))) return;
+    subParts.push(s);
+  };
+
+  if (rawName && streetLine) pushUnique(streetLine);
+  pushUnique(district || locality);
+  if (city && (!district || city.toLowerCase() !== 'london' || !postcode)) {
+    pushUnique(city);
+  }
+  pushUnique(postcode);
+
+  const areaShort = district || (city && city.toLowerCase() !== 'london' ? city : '') || postcode || street;
+  return { title, sub: subParts.join(', '), areaShort };
+}
+
+export async function suggestPlacesWebUK(
+  rawQuery: string,
+  fetchImpl: typeof fetch = fetch,
+  options: {
+    near?: Coord | null;
+    tflAppKey?: string;
+    idealPostcodesApiKey?: string;
+    getAddressApiKey?: string;
+  } = {},
+): Promise<{ s: WebSuggestion[]; fullPostcode?: boolean }> {
+  const q = rawQuery.trim().replace(/\s+/g, ' ').slice(0, 64);
+  if (q.length < 2) return { s: [] };
+
+  // 1. Full UK postcode -> full list of addresses at that postcode
+  if (isFullUkPostcode(q)) {
+    const addrs = await lookupPostcodeAddressesUK(q, fetchImpl, {
+      idealPostcodesApiKey: options.idealPostcodesApiKey,
+      getAddressApiKey: options.getAddressApiKey,
+    });
+    if (addrs.length > 0) {
+      return { s: addrs, fullPostcode: true };
+    }
+  }
+
+  const near = options.near ?? null;
+  const cacheKey = `${q.toLowerCase()}|${near ? `${near[0].toFixed(2)},${near[1].toFixed(2)}` : ''}`;
+  const hit = webSuggestCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return { s: hit.val };
+
+  const pcPrefix = looksLikePostcodePrefix(q);
+
+  // Run Photon (limit=15, keeps multiple branches) + existing watch suggest (postcodes & TfL stations) in parallel
+  const photonPromise = (async () => {
+    if (pcPrefix) return [] as Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number }>;
+    try {
+      const url = new URL('https://photon.komoot.io/api/');
+      url.searchParams.set('q', q);
+      url.searchParams.set('limit', '15');
+      url.searchParams.set('bbox', '-8.7,49.8,1.8,60.9');
+      if (near) {
+        url.searchParams.set('lat', String(round5(near[0])));
+        url.searchParams.set('lon', String(round5(near[1])));
+      }
+      const res = await fetchImpl(url.toString(), {
+        headers: { 'User-Agent': UA },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as PhotonWebResp;
+      const list: Array<{ item: WebSuggestion; coord: Coord; distM: number | null; richness: number }> = [];
+      for (const f of data.features ?? []) {
+        const p = f.properties ?? {};
+        const c = f.geometry?.coordinates;
+        if (!c || typeof c[0] !== 'number' || typeof c[1] !== 'number') continue;
+        if (p.countrycode && p.countrycode.toUpperCase() !== 'GB') continue;
+        if (p.type === 'country' || p.type === 'state') continue;
+        const parts = buildPhotonParts(p);
+        if (!parts) continue;
+        const coord: Coord = [round5(c[1]), round5(c[0])];
+        const distM = near ? haversineMeters(near, coord) : null;
+        const full = parts.areaShort && !parts.title.toLowerCase().includes(parts.areaShort.toLowerCase())
+          ? `${parts.title}, ${parts.areaShort}`
+          : parts.title;
+        list.push({
+          coord,
+          distM,
+          richness: (p.postcode ? 2 : 0) + (p.street ? 2 : 0) + (p.housenumber ? 1 : 0) + (p.district ? 1 : 0),
+          item: {
+            l: parts.title,
+            ...(parts.sub ? { sub: parts.sub } : {}),
+            ...(distM !== null ? { dist: formatDistLabel(distM) } : {}),
+            full,
+            q: `${coord[0].toFixed(5)},${coord[1].toFixed(5)}`,
+            k: 'o' as SuggestKind,
+          },
+        });
+      }
+      return list;
+    } catch {
+      return [];
+    }
+  })();
+
+  const basePromise = suggestPlacesUK(q, fetchImpl, {
+    near,
+    tflAppKey: options.tflAppKey,
+  });
+
+  const [photonRaw, baseRes] = await Promise.all([photonPromise, basePromise]);
+
+  // Spatially deduplicate branches with the same name within 400 m (keeps separate stores/branches!)
+  const dedupedPhoton: typeof photonRaw = [];
+  for (const cand of photonRaw) {
+    const norm = normalizePlaceName(cand.item.l);
+    const dupIdx = dedupedPhoton.findIndex(
+      (ex) => normalizePlaceName(ex.item.l) === norm && haversineMeters(ex.coord, cand.coord) < 400,
+    );
+    if (dupIdx >= 0) {
+      if (cand.richness > dedupedPhoton[dupIdx]!.richness) {
+        dedupedPhoton[dupIdx] = cand;
+      }
+      continue;
+    }
+    dedupedPhoton.push(cand);
+  }
+
+  // Sort closest-first when caller location is known
+  if (near) {
+    dedupedPhoton.sort((a, b) => (a.distM ?? 1e9) - (b.distM ?? 1e9));
+  }
+
+  const out: WebSuggestion[] = [];
+  const addedCoords: Array<{ norm: string; coord: Coord | null }> = [];
+
+  const addBase = (s: Suggestion) => {
+    const m = s.q.match(/^(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/);
+    const coord: Coord | null = m ? [Number(m[1]), Number(m[2])] : null;
+    const distM = near && coord ? haversineMeters(near, coord) : null;
+    out.push({
+      ...s,
+      ...(distM !== null ? { dist: formatDistLabel(distM) } : {}),
+      full: s.l,
+    });
+    addedCoords.push({ norm: normalizePlaceName(s.l), coord });
+  };
+
+  // Postcodes first if postcode prefix; TfL stations first if station query
+  for (const s of baseRes.s) {
+    if (s.k === 'p' || s.k === 't') {
+      addBase(s);
+    }
+  }
+
+  // Add distance-sorted Photon branches/addresses
+  for (const p of dedupedPhoton) {
+    if (out.length >= 10) break;
+    const norm = normalizePlaceName(p.item.l);
+    const alreadyStation = addedCoords.some(
+      (a) => a.norm === norm && (!a.coord || haversineMeters(a.coord, p.coord) < 400),
+    );
+    if (alreadyStation) continue;
+    out.push(p.item);
+    addedCoords.push({ norm, coord: p.coord });
+  }
+
+  // If Photon returned nothing, fall back to baseRes 'o' items
+  if (out.length === 0) {
+    for (const s of baseRes.s) addBase(s);
+  }
+
+  const finalList = out.slice(0, 10);
+  if (finalList.length > 0) {
+    putCache(webSuggestCache, cacheKey, finalList);
+  }
+  return { s: finalList };
+}
+
