@@ -840,6 +840,10 @@ class NavigateView extends WatchUi.View {
         return _isWalk && !_arrived && _legs.size() > 0;
     }
 
+    function canZoom() as Boolean {
+        return canPan() && (corridor.size() > 0 || _tile == null);
+    }
+
     function isPanned() as Boolean {
         return _panX != 0 || _panY != 0;
     }
@@ -860,7 +864,7 @@ class NavigateView extends WatchUi.View {
     }
 
     function zoomBy(delta as Number) as Void {
-        if (!canPan()) {
+        if (!canZoom()) {
             return;
         }
         var next = _zoomIdx + delta;
@@ -881,8 +885,24 @@ class NavigateView extends WatchUi.View {
         WatchUi.requestUpdate();
     }
 
+    function isOnZoomButton(coords as Array<Number>) as Boolean {
+        if (!canZoom()) {
+            return false;
+        }
+        var tx = coords[0];
+        var ty = coords[1];
+        var hitR = _zoomBtnR + 10;
+        var dx = tx - _zoomBtnX;
+        var dPlus = ty - _zoomPlusY;
+        if (dx * dx + dPlus * dPlus <= hitR * hitR) {
+            return true;
+        }
+        var dMinus = ty - _zoomMinusY;
+        return dx * dx + dMinus * dMinus <= hitR * hitR;
+    }
+
     function handleMapTap(coords as Array<Number>) as Boolean {
-        if (!canPan()) {
+        if (!canZoom()) {
             return false;
         }
         var tx = coords[0];
@@ -1481,7 +1501,7 @@ class NavigateView extends WatchUi.View {
 
     // Compact + / - touch zoom buttons on the right rim of the walking map.
     private function drawZoomControls(dc as Graphics.Dc) as Void {
-        if (!System.getDeviceSettings().isTouchScreen) {
+        if (!System.getDeviceSettings().isTouchScreen || !canZoom()) {
             return;
         }
         var r = _zoomBtnR;
@@ -2187,14 +2207,19 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
     private var _view as NavigateView;
     private var _dragX as Number = 0;
     private var _dragY as Number = 0;
+    private var _dragStartX as Number = 0;
+    private var _dragStartY as Number = 0;
     private var _dragging as Boolean = false;
+    private var _dragMoved as Boolean = false;
+    private var _dragOnZoom as Boolean = false;
 
     function initialize(view as NavigateView) {
         BehaviorDelegate.initialize();
         _view = view;
     }
 
-    // Touch drag on walking map: pan smoothly in any direction.
+    // Touch drag on walking map: pan smoothly in any direction (6 px deadzone so
+    // tiny wrist wiggles while tapping + / - never accidentally pan the map).
     function onDrag(evt as WatchUi.DragEvent) as Boolean {
         if (!_view.canPan()) {
             return false;
@@ -2206,10 +2231,27 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
         if (type == WatchUi.DRAG_TYPE_START) {
             _dragX = x;
             _dragY = y;
+            _dragStartX = x;
+            _dragStartY = y;
             _dragging = true;
+            _dragMoved = false;
+            _dragOnZoom = _view.isOnZoomButton(c);
             return true;
         }
         if (type == WatchUi.DRAG_TYPE_CONTINUE && _dragging) {
+            if (!_dragMoved) {
+                var tdx = x - _dragStartX;
+                var tdy = y - _dragStartY;
+                if (tdx * tdx + tdy * tdy < 36) {
+                    return true;
+                }
+                if (_dragOnZoom) {
+                    return true;
+                }
+                _dragMoved = true;
+                _dragX = _dragStartX;
+                _dragY = _dragStartY;
+            }
             var dx = x - _dragX;
             var dy = y - _dragY;
             if (dx != 0 || dy != 0) {
@@ -2221,7 +2263,14 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
         }
         if (type == WatchUi.DRAG_TYPE_STOP) {
             var was = _dragging;
+            var moved = _dragMoved;
+            var onZoom = _dragOnZoom;
             _dragging = false;
+            _dragMoved = false;
+            _dragOnZoom = false;
+            if (was && !moved && onZoom) {
+                _view.handleMapTap(c);
+            }
             return was;
         }
         return false;

@@ -140,7 +140,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.9', storage: store.backend });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.10', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---

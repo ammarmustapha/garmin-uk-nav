@@ -140,6 +140,7 @@
     }
 
     .field {
+      position: relative;
       display: flex;
       flex-direction: column;
       gap: 5px;
@@ -263,7 +264,6 @@
     }
 
     .ac-wrap {
-      position: relative;
       flex: 1;
       min-width: 0;
       width: 100%;
@@ -747,7 +747,7 @@
         <img src="/icon.svg" alt="" width="30" height="30" />
         <div>
           <h1>Garmin UK Nav</h1>
-          <small>Send to Watch • <span id="appVer">v0.3.9</span></small>
+          <small>Send to Watch • <span id="appVer">v0.3.10</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -1013,6 +1013,12 @@
       $('gpsBtn').addEventListener('click', fillGps);
 
       async function loadHome() {
+        const key = (localStorage.getItem(KEY_STORAGE) || '').trim();
+        if (!key) {
+          keyCard.classList.remove('hidden');
+          showStatus('Enter your Access Key above to connect to your watch server.');
+          return;
+        }
         try {
           const data = await apiFetch('/api/home');
           renderQueued(data.queued);
@@ -1598,7 +1604,8 @@
           controller = new AbortController();
           try {
             const qs = new URLSearchParams({ q: raw, scope: 'web' });
-            const nearCoord = lastGps || (fromPick && LATLON_RE.test(fromPick.q) ? fromPick.q : '');
+            const homeCoord = placesState.home ? `${placesState.home.lat},${placesState.home.lon}` : '';
+            const nearCoord = lastGps || (fromPick && LATLON_RE.test(fromPick.q) ? fromPick.q : '') || homeCoord;
             if (nearCoord) qs.set('near', nearCoord);
             const res = await fetch('/api/suggest?' + qs.toString(), {
               headers: authHeaders(),
@@ -1787,11 +1794,20 @@
         mapAddrText.textContent = 'Loading map…';
         mapAddrText.className = 'map-addr muted';
 
-        // Pick a sensible initial center: lastGps > current London default
+        // Pick a sensible initial center: target's current coord > lastGps > saved Home > London
         let initLat = 51.5074;
         let initLon = -0.1278;
-        if (lastGps && LATLON_RE.test(lastGps)) {
-          const [a, b] = lastGps.split(',').map(Number);
+        const targetCoord =
+          target === 'from' && fromPick && LATLON_RE.test(fromPick.q) ? fromPick.q :
+          target === 'to' && favToHint && LATLON_RE.test(favToHint.q || '') ? favToHint.q :
+          target === 'fav' && favQueryPick && LATLON_RE.test(favQueryPick.q) ? favQueryPick.q :
+          '';
+        const fallbackCoord =
+          targetCoord ||
+          (lastGps && LATLON_RE.test(lastGps) ? lastGps : '') ||
+          (placesState.home ? `${placesState.home.lat},${placesState.home.lon}` : '');
+        if (fallbackCoord) {
+          const [a, b] = fallbackCoord.split(',').map(Number);
           if (Number.isFinite(a) && Number.isFinite(b)) { initLat = a; initLon = b; }
         }
         try {
@@ -1861,6 +1877,23 @@
         });
         navigator.serviceWorker.register('/sw.js').then((reg) => {
           reg.update().catch(() => {});
+        }).catch(() => {});
+      }
+
+      // Passively cache GPS if permission is already granted so searches sort closest-first automatically.
+      if (navigator.geolocation && navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: 'geolocation' }).then((p) => {
+          if (p.state === 'granted') {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                if (!lastGps) {
+                  lastGps = `${pos.coords.latitude.toFixed(5)},${pos.coords.longitude.toFixed(5)}`;
+                }
+              },
+              () => {},
+              { maximumAge: 120000, timeout: 4000 },
+            );
+          }
         }).catch(() => {});
       }
 
