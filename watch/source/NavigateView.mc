@@ -265,7 +265,7 @@ class NavigateView extends WatchUi.View {
         }
         _tick++;
         var moved = animate();
-        var decoding = corridor.decodePending(2, _labX, _labY) > 0;
+        var decoding = corridor.decodePending(1, _labX, _labY) > 0;
         if (decoding) {
             moved = true;
         } else if (_tick % 4 == 2 && _isWalk && _labView && !isPanned() && labels.stale(_labX, _labY, _labH, _labKey)) {
@@ -1484,7 +1484,7 @@ class NavigateView extends WatchUi.View {
             _labView = false;
             _labDrawn = 0;
         } else {
-            _labKey = legIndex.toString() + "/" + _pathVer + "/" + ((steps2 != null) ? steps2.current : -1) + "/" + corridor.names.size();
+            _labKey = legIndex.toString() + "/" + _pathVer + "/" + ((steps2 != null) ? steps2.current : -1) + "/" + corridor.names.size() + "/" + corridor.decoded;
             _labX = cwx;
             _labY = cwy;
             _labH = hdg;

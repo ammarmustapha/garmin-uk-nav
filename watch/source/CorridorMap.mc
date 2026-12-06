@@ -170,6 +170,7 @@ class CorridorMap {
     private var _data as Array<Array<Number>?> = [] as Array<Array<Number>?>;
     var keys as Array<String> = [] as Array<String>;
     var points as Number = 0;
+    var decoded as Number = 0;
     // Street names (one table for the session) and each cell's named lines.
     var names as Array<String> = [] as Array<String>;
     private var _nameIdx as Dictionary<String, Number> = {} as Dictionary<String, Number>;
@@ -177,6 +178,8 @@ class CorridorMap {
     // (dense central London needs about 650 at the 95th percentile).
     const MAX_SEGS = 600;
     private var _lab as Array<Array<Number>?> = [] as Array<Array<Number>?>;
+    private var _labEnc as Array<String?> = [] as Array<String?>;
+    private var _labRemap as Array<Array<Number>?> = [] as Array<Array<Number>?>;
     // 80 cells covers ~4.5 km of walking while keeping the URL `have=` query param
     // safely under ~1 KB (even after `%2C` comma encoding over BLE).
     static const MAX_CELLS = 80;
@@ -256,8 +259,12 @@ class CorridorMap {
             cy.add(y as Number);
             _enc.add(s as String);
             _data.add(null);
-            var lab = (ea.size() > 3 && ea[3] instanceof String) ? Corridor.decodeLabels(ea[3] as String, remap) : null;
-            _lab.add((lab != null && lab.size() > 0) ? lab : null);
+            // Defer label decoding to decodePending() alongside road geometry so
+            // dense pages (30-40 cells) never trip the Connect IQ watchdog inside onCorridor.
+            var hasLab = ea.size() > 3 && ea[3] instanceof String && (ea[3] as String).length() > 0;
+            _labEnc.add(hasLab ? (ea[3] as String) : null);
+            _labRemap.add(hasLab ? remap : null);
+            _lab.add(null);
             keys.add(Corridor.cellKey(x as Number, y as Number));
             added++;
         }
@@ -274,6 +281,8 @@ class CorridorMap {
         _enc = _enc.slice(1, null);
         _data = _data.slice(1, null);
         _lab = _lab.slice(1, null);
+        _labEnc = _labEnc.slice(1, null);
+        _labRemap = _labRemap.slice(1, null);
         keys = keys.slice(1, null);
     }
 
@@ -317,6 +326,15 @@ class CorridorMap {
         _data[i] = d;
         _enc[i] = null;
         points += d.size();
+        var ls = _labEnc[i];
+        var rm = _labRemap[i];
+        if (ls != null && rm != null) {
+            var lab = Corridor.decodeLabels(ls, rm);
+            _lab[i] = (lab.size() > 0) ? lab : null;
+        }
+        _labEnc[i] = null;
+        _labRemap[i] = null;
+        decoded++;
         return d;
     }
 
