@@ -33,7 +33,7 @@ import {
   clampTileSize,
   renderTripMapTile,
 } from './tiles.js';
-import type { Favourite, PlanMode, QueuedTripSummary } from './types.js';
+import type { Favourite, PlanMode, QueuedTripSummary, RoutePref } from './types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
@@ -140,7 +140,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.7', storage: store.backend });
+    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.8', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -186,6 +186,10 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     const mode: PlanMode =
       rawMode === 'walk' || rawMode === 'cycle' ? rawMode : 'transit';
 
+    const rawPref = (c.req.query('pref') ?? 'classic').toLowerCase();
+    const pref: RoutePref =
+      rawPref === 'direct' || rawPref === 'lesswalk' ? rawPref : 'classic';
+
     if (!from || !to) {
       return c.json({ err: 'missing_params' }, 400);
     }
@@ -197,6 +201,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       fetchImpl,
       near: parseLatLon(c.req.query('near') ?? ''),
       toName: c.req.query('toName') ?? undefined,
+      pref,
     });
 
     if (!result) {
@@ -521,7 +526,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Send-to-Watch Queue ---
   app.post('/api/queue', async (c) => {
-    let body: { tripId?: string; from?: string; to?: string; toName?: string; mode?: string; near?: string };
+    let body: { tripId?: string; from?: string; to?: string; toName?: string; mode?: string; pref?: string; near?: string };
     try {
       body = await c.req.json();
     } catch {
@@ -555,6 +560,9 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     const rawMode = (body.mode ?? 'transit').toLowerCase();
     const mode: PlanMode =
       rawMode === 'walk' || rawMode === 'cycle' ? rawMode : 'transit';
+    const rawPref = (body.pref ?? 'classic').toLowerCase();
+    const pref: RoutePref =
+      rawPref === 'direct' || rawPref === 'lesswalk' ? rawPref : 'classic';
 
     const result = await planUkJourney(from, to, mode, {
       store,
@@ -563,6 +571,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       fetchImpl,
       near: parseLatLon(typeof body.near === 'string' ? body.near : ''),
       toName: typeof body.toName === 'string' ? body.toName : undefined,
+      pref,
     });
 
     if (!result || !result.primarySummary) {

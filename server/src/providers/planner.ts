@@ -8,6 +8,7 @@ import type {
   PlanOption,
   PlanResponse,
   QueuedTripSummary,
+  RoutePref,
   StoredLegGeo,
   StoredTileTarget,
   StoredTrip,
@@ -27,6 +28,8 @@ export interface PlannerDeps {
   near?: Coord | null;
   /** Display name for a lat,lon `to` (a tapped watch suggestion), instead of "51.5, -0.1". */
   toName?: string;
+  /** Route preference for transit planning (Citymapper-style classic / direct / lesswalk). */
+  pref?: RoutePref;
 }
 
 export interface PlanResult {
@@ -125,6 +128,7 @@ export async function planUkJourney(
         mode,
         deps.tflAppKey,
         fetchImpl,
+        deps.pref ?? 'classic',
       );
     } catch {
       candidates = [];
@@ -202,6 +206,8 @@ export async function planUkJourney(
       id,
       mins: cand.mins,
       eta: cand.eta,
+      ...(cand.dep ? { dep: cand.dep } : {}),
+      ...(cand.tag ? { tag: cand.tag } : {}),
       walkM: cand.walkM,
       legs: cand.legs.map((l) => ({ m: l.m, ln: l.ln, c: l.c })),
       disr: Boolean(cand.disr),

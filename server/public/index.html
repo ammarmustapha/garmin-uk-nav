@@ -477,6 +477,58 @@
       font-weight: 800;
     }
 
+    .opt-mins-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .opt-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .opt-tag.tag-direct {
+      background: rgba(34, 197, 94, 0.15);
+      color: #86efac;
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+
+    .opt-tag.tag-disr {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+
+    .prefs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .pref-btn {
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .pref-btn.active {
+      background: rgba(34, 197, 94, 0.14);
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #86efac;
+    }
+
     .opt-eta {
       font-size: 13px;
       color: var(--muted);
@@ -667,7 +719,7 @@
         <img src="/icon.svg" alt="" width="30" height="30" />
         <div>
           <h1>Garmin UK Nav</h1>
-          <small>Send to Watch • <span id="appVer">v0.3.7</span></small>
+          <small>Send to Watch • <span id="appVer">v0.3.8</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -727,6 +779,11 @@
         <button type="button" class="mode-btn active" data-mode="transit">Transit</button>
         <button type="button" class="mode-btn" data-mode="walk">Walk</button>
         <button type="button" class="mode-btn" data-mode="cycle">Cycle</button>
+      </div>
+      <div class="prefs" id="prefBar" role="group" aria-label="Route preference">
+        <button type="button" class="pref-btn active" data-pref="classic">Classic</button>
+        <button type="button" class="pref-btn" data-pref="direct">Direct</button>
+        <button type="button" class="pref-btn" data-pref="lesswalk">Walk Less</button>
       </div>
       <div class="actions">
         <button type="button" class="btn" id="planBtn">Plan Route</button>
@@ -804,6 +861,7 @@
       const KEY_STORAGE = 'uknav_api_key';
       const LATLON_RE = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
       let mode = 'transit';
+      let routePref = 'classic';
       let currentQueuedId = null;
       let lastGps = null;
       let fromPick = null;     // { display: "East Croydon", q: "51.3752,-0.0928" }
@@ -882,6 +940,15 @@
           document.querySelectorAll('.mode-btn').forEach((b) => b.classList.remove('active'));
           btn.classList.add('active');
           mode = btn.dataset.mode || 'transit';
+          $('prefBar').classList.toggle('hidden', mode !== 'transit');
+        });
+      });
+
+      document.querySelectorAll('.pref-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.pref-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          routePref = btn.dataset.pref || 'classic';
         });
       });
 
@@ -1014,7 +1081,30 @@
 
           const top = document.createElement('div');
           top.className = 'opt-top';
-          top.innerHTML = `<span class="opt-mins">${opt.mins} min</span><span class="opt-eta">ETA ${opt.eta} • ${opt.walkM}m walk</span>`;
+          const left = document.createElement('div');
+          left.className = 'opt-mins-wrap';
+          const minsEl = document.createElement('span');
+          minsEl.className = 'opt-mins';
+          minsEl.textContent = `${opt.mins} min`;
+          left.appendChild(minsEl);
+          if (opt.tag) {
+            const tagEl = document.createElement('span');
+            tagEl.className = 'opt-tag' + (/Direct/i.test(opt.tag) ? ' tag-direct' : '');
+            tagEl.textContent = opt.tag;
+            left.appendChild(tagEl);
+          }
+          if (opt.disr) {
+            const disrEl = document.createElement('span');
+            disrEl.className = 'opt-tag tag-disr';
+            disrEl.textContent = 'Notice';
+            left.appendChild(disrEl);
+          }
+          const etaEl = document.createElement('span');
+          etaEl.className = 'opt-eta';
+          const times = opt.dep ? `${opt.dep} → ${opt.eta}` : `ETA ${opt.eta}`;
+          etaEl.textContent = `${times} • ${opt.walkM}m walk`;
+          top.appendChild(left);
+          top.appendChild(etaEl);
           card.appendChild(top);
 
           const pills = document.createElement('div');
@@ -1089,6 +1179,7 @@
         showStatus('Planning route…');
         try {
           const qs = new URLSearchParams({ from, to, mode });
+          if (mode === 'transit') qs.set('pref', routePref);
           if (toName) qs.set('toName', toName);
           if (lastGps) qs.set('near', lastGps);
           const plan = await apiFetch('/api/plan?' + qs.toString());
@@ -1109,6 +1200,7 @@
         showStatus('Planning & sending to watch…');
         try {
           const payload = { from, to, mode };
+          if (mode === 'transit') payload.pref = routePref;
           if (toName) payload.toName = toName;
           if (lastGps) payload.near = lastGps;
           const res = await apiFetch('/api/queue', {
