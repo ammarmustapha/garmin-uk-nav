@@ -1,22 +1,9 @@
-<?xml version="1.0"?>
+﻿<?xml version="1.0"?>
 <iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
-    <iq:application id="a8f3d920-6b4e-4c12-9e7a-3d5c8f10b2e4" version="0.3.3" type="watch-app" name="@Strings.AppName" entry="UkNavApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="4.0.0">
+    <iq:application id="8c9deb44-c1fd-450b-95cc-a5725c05a697" version="0.3.5" type="watch-app" name="@Strings.AppName" entry="UkNavApp" launcherIcon="@Drawables.LauncherIcon" minApiLevel="4.0.0">
         <iq:products>
-            <iq:product id="venu3"/>
-            <iq:product id="venu3s"/>
             <iq:product id="fr165"/>
             <iq:product id="fr165m"/>
-            <iq:product id="fr255"/>
-            <iq:product id="fr255m"/>
-            <iq:product id="fr255s"/>
-            <iq:product id="fr255sm"/>
-            <iq:product id="fr265"/>
-            <iq:product id="fr265s"/>
-            <iq:product id="fr57042mm"/>
-            <iq:product id="fr57047mm"/>
-            <iq:product id="fr955"/>
-            <iq:product id="fr965"/>
-            <iq:product id="fr970"/>
         </iq:products>
         <iq:permissions>
             <iq:uses-permission id="Communications"/>

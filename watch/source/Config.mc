@@ -14,7 +14,7 @@ import Toybox.WatchUi;
 // Values are cached and re-read by Config.reload(), which the app calls on
 // start and from AppBase.onSettingsChanged().
 module Config {
-    const DEFAULT_BASE_URL = "https://uknav.tailededb2.ts.net";
+    const DEFAULT_BASE_URL = "https://garmin-uk-nav.vercel.app";
     const DEFAULT_API_TOKEN = "";
 
     var _baseUrl as String? = null;

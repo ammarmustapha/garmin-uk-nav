@@ -3,7 +3,7 @@
         <!-- Access key for the UK Nav backend. Empty in store builds: each user enters it in the Connect IQ app. -->
         <property id="apiToken" type="string"></property>
         <!-- Optional backend override. Leave as-is to use the live server. -->
-        <property id="baseUrl" type="string">https://uknav.tailededb2.ts.net</property>
+        <property id="baseUrl" type="string">https://garmin-uk-nav.vercel.app</property>
     </properties>
 
     <settings>

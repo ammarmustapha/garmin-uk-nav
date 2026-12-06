@@ -4,18 +4,5 @@ base.resourcePath = resources
 
 # Launcher icons at each watch's native size (from the device profiles'
 # launcherIcon). Source art: art/launcher_icon.svg.
-fr255.resourcePath = $(base.resourcePath);resources-launcher/40
-fr255m.resourcePath = $(base.resourcePath);resources-launcher/40
-fr255s.resourcePath = $(base.resourcePath);resources-launcher/40
-fr255sm.resourcePath = $(base.resourcePath);resources-launcher/40
-fr955.resourcePath = $(base.resourcePath);resources-launcher/40
 fr165.resourcePath = $(base.resourcePath);resources-launcher/54
 fr165m.resourcePath = $(base.resourcePath);resources-launcher/54
-fr57042mm.resourcePath = $(base.resourcePath);resources-launcher/54
-fr265.resourcePath = $(base.resourcePath);resources-launcher/60
-fr265s.resourcePath = $(base.resourcePath);resources-launcher/60
-fr57047mm.resourcePath = $(base.resourcePath);resources-launcher/65
-fr965.resourcePath = $(base.resourcePath);resources-launcher/65
-fr970.resourcePath = $(base.resourcePath);resources-launcher/65
-venu3.resourcePath = $(base.resourcePath);resources-launcher/70
-venu3s.resourcePath = $(base.resourcePath);resources-launcher/70
