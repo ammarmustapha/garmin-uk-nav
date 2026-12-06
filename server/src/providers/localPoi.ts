@@ -86,7 +86,7 @@ const SKIP_CLASSES = new Set([
 
 /** Common UK store/chain abbreviations -> expanded normalized forms. */
 const UK_BRAND_ALIASES: Record<string, string[]> = {
-  'm and s': ['marks and spencer', 'm and s'],
+  'm and s': ['marks and spencer'],
   ms: ['marks and spencer'],
   'marks and spencers': ['marks and spencer'],
   'marks spencer': ['marks and spencer'],
@@ -440,12 +440,15 @@ function scoreNameMatch(poi: CachedTilePoi, variants: string[]): number {
         best = Math.max(best, 75);
       }
     } else if (vTokens.length > 1) {
-      // Multi-word query: every query token must prefix-match a word in the POI name (or road!)
-      const allMatch = vTokens.every(
-        (qt) =>
-          poi.tokens.some((pt) => pt.startsWith(qt)) ||
-          (poi.road && normalizeSearchText(poi.road).split(' ').some((rt) => rt.startsWith(qt))),
-      );
+      // Multi-word query: every query token must match a word in the POI name
+      // (short 1-2 char tokens require exact word match so "m & s" never matches "Meadow Stile").
+      const allMatch = vTokens.every((qt) => {
+        const matchTok = (t: string) => (qt.length <= 2 ? t === qt : t.startsWith(qt));
+        return (
+          poi.tokens.some(matchTok) ||
+          (qt.length >= 3 && poi.road && normalizeSearchText(poi.road).split(' ').some(matchTok))
+        );
+      });
       if (allMatch) {
         best = Math.max(best, 82);
       }
@@ -488,13 +491,17 @@ export async function searchLocalTilePois(
   const tileLists = await Promise.all(jobs);
 
   const catRule = CATEGORY_MAP[normQ] ?? null;
-  const variants = new Set<string>([normQ]);
+  const variants = new Set<string>();
   const compactQ = normQ.replace(/\s+/g, '');
-  for (const alias of UK_BRAND_ALIASES[normQ] ?? []) variants.add(alias);
-  for (const alias of UK_BRAND_ALIASES[compactQ] ?? []) variants.add(alias);
-  // Also strip trailing 's' for possessive typos ("sainsburys" -> "sainsbury", "tescos" -> "tesco")
-  if (normQ.length >= 5 && normQ.endsWith('s') && !normQ.includes(' ')) {
-    variants.add(normQ.slice(0, -1));
+  const exactAliases = UK_BRAND_ALIASES[normQ] ?? UK_BRAND_ALIASES[compactQ];
+  if (exactAliases) {
+    for (const alias of exactAliases) variants.add(alias);
+  } else {
+    variants.add(normQ);
+    // Also strip trailing 's' for possessive typos ("sainsburys" -> "sainsbury", "tescos" -> "tesco")
+    if (normQ.length >= 5 && normQ.endsWith('s') && !normQ.includes(' ')) {
+      variants.add(normQ.slice(0, -1));
+    }
   }
   const variantArr = [...variants];
 
@@ -526,9 +533,9 @@ export async function searchLocalTilePois(
   // for brand/name queries ("tesco", "costa") sort strictly closest-first!
   rawHits.sort((a, b) => {
     if (catRule) {
-      // Slight preference (+350m bonus) for preferred category (e.g. actual supermarket vs corner shop)
-      const effA = a.distM - (a.score >= 70 ? 350 : 0);
-      const effB = b.distM - (b.score >= 70 ? 350 : 0);
+      // Strong preference (+1.2 km bonus) for preferred category (e.g. full supermarket vs corner shop)
+      const effA = a.distM - (a.score >= 70 ? 1200 : 0);
+      const effB = b.distM - (b.score >= 70 ? 1200 : 0);
       return effA - effB;
     }
     // Name/brand search: exact/word-start matches strictly closest-first

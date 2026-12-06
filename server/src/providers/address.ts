@@ -829,11 +829,15 @@ export async function suggestPlacesWebUK(
   // Postcodes first if postcode prefix
   for (const s of postcodes) addBase(s);
 
-  // TfL stations: only put stations ahead of local POIs when query actually matches a station
-  // well (e.g. "King's Cross", "Victoria", "East Croydon"), capped at 3 so local shops shine too!
+  // TfL stations: only put stations ahead of local POIs when the station name matches
+  // on a word boundary (so "lidl" never puts "Lidlington" 81 km away ahead of local Lidl!).
   const normQ = normalizePlaceName(q);
   const matchingStations = stations.filter((s) => {
     const ns = normalizePlaceName(s.l);
+    if (localPois.length > 0) {
+      // Require exact match or whole-word match when local shops/POIs already matched
+      return ns === normQ || ns.startsWith(normQ + ' ') || ns.includes(' ' + normQ);
+    }
     return ns.includes(normQ) || normQ.includes(ns);
   });
   for (const s of matchingStations.slice(0, localPois.length > 0 ? 2 : 4)) {
