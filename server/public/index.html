@@ -275,10 +275,12 @@
       right: 0;
       top: calc(100% + 4px);
       z-index: 30;
+      max-height: 280px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 12px;
-      overflow: hidden;
       box-shadow: 0 12px 28px rgba(0, 0, 0, 0.52);
     }
 
@@ -677,6 +679,7 @@
   <script>
     (() => {
       const KEY_STORAGE = 'uknav_api_key';
+      const LATLON_RE = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
       let mode = 'transit';
       let currentQueuedId = null;
       let lastGps = null;
@@ -766,12 +769,23 @@
         }
         showStatus('Locating via GPS…');
         navigator.geolocation.getCurrentPosition(
-          (pos) => {
+          async (pos) => {
             const lat = pos.coords.latitude.toFixed(5);
             const lon = pos.coords.longitude.toFixed(5);
             lastGps = `${lat},${lon}`;
-            $('fromInput').value = lastGps;
-            clearStatus();
+            $('fromInput').value = 'Current location';
+            fromPick = { display: 'Current location', q: lastGps };
+            showStatus('Looking up street address…');
+            try {
+              const rev = await apiFetch(`/api/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+              if (rev && rev.label) {
+                $('fromInput').value = rev.label;
+                fromPick = { display: rev.label, q: lastGps };
+              }
+              clearStatus();
+            } catch {
+              clearStatus();
+            }
           },
           () => showStatus('Could not get GPS fix. Enter a postcode or station.', 'err'),
           { enableHighAccuracy: true, timeout: 8000 },
@@ -1027,7 +1041,7 @@
         if (radio) radio.checked = true;
         syncPlaceFormUI();
         clearFavStatus();
-        $('favQuery').value = existing ? (existing.q || existing.n || '') : '';
+        $('favQuery').value = existing ? (LATLON_RE.test(existing.q || '') ? (existing.n || '') : (existing.q || existing.n || '')) : '';
         $('favQuery').scrollIntoView({ behavior: 'smooth', block: 'center' });
         $('favQuery').focus();
       }
@@ -1075,8 +1089,9 @@
             goBtn.textContent = 'Go';
             goBtn.addEventListener('click', () => {
               const coord = `${p.lat},${p.lon}`;
-              $('toInput').value = coord;
-              favToHint = { value: coord, name: label };
+              const display = p.n || label;
+              $('toInput').value = display;
+              favToHint = { value: display, q: coord, name: label };
               showStatus(`Destination set to ${label}.`, 'ok');
               $('toInput').scrollIntoView({ behavior: 'smooth', block: 'center' });
             });
@@ -1135,9 +1150,9 @@
           nameEl.textContent = f.n;
           const qEl = document.createElement('div');
           qEl.className = 'fav-q';
-          qEl.textContent = f.q;
+          qEl.textContent = LATLON_RE.test(f.q || '') ? '' : f.q;
           info.appendChild(nameEl);
-          info.appendChild(qEl);
+          if (qEl.textContent) info.appendChild(qEl);
 
           const btns = document.createElement('div');
           btns.className = 'fav-btns';
@@ -1148,8 +1163,9 @@
           goBtn.textContent = 'Go';
           goBtn.addEventListener('click', () => {
             const coord = `${f.lat},${f.lon}`;
-            $('toInput').value = coord;
-            favToHint = { value: coord, name: f.n };
+            const display = f.n;
+            $('toInput').value = display;
+            favToHint = { value: display, q: coord, name: f.n };
             showStatus(`Destination set to ${f.n}.`, 'ok');
             $('toInput').scrollIntoView({ behavior: 'smooth', block: 'center' });
           });
@@ -1234,8 +1250,7 @@
         }
       });
 
-      const KIND_LABELS = { t: 'Station', p: 'Postcode', o: 'Place' };
-      const LATLON_RE = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
+      const KIND_LABELS = { t: 'Station', p: 'Postcode', o: 'Address' };
 
       function attachAutocomplete(input, listEl, onPick) {
         let timer = null;
@@ -1317,7 +1332,7 @@
           if (!key) return;
           controller = new AbortController();
           try {
-            const qs = new URLSearchParams({ q: raw });
+            const qs = new URLSearchParams({ q: raw, scope: 'web' });
             if (lastGps) qs.set('near', lastGps);
             const res = await fetch('/api/suggest?' + qs.toString(), {
               headers: authHeaders(),

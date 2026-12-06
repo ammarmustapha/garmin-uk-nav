@@ -23,6 +23,7 @@ import {
   withNavGeometry,
 } from './nav.js';
 import { geocodeUK } from './providers/geocode.js';
+import { isFullUkPostcode, lookupPostcodeAddressesUK, reverseGeocodeUK } from './providers/address.js';
 import { planUkJourney } from './providers/planner.js';
 import { suggestPlacesUK } from './providers/suggest.js';
 import { getTflNearby } from './providers/tfl.js';
@@ -205,15 +206,39 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     return c.json(result.plan);
   });
 
-  // --- Search-as-you-type for the watch keyboard (Budget <= 2 KB) ---
+  // --- Search-as-you-type for watch keyboard (<= 2 KB) and phone webapp (scope=web) ---
   app.get('/api/suggest', async (c) => {
     const q = (c.req.query('q') ?? '').trim();
     if (q.length < 2) return c.json({ s: [] });
+    const scope = (c.req.query('scope') ?? '').trim().toLowerCase();
+    if (scope === 'web' && isFullUkPostcode(q)) {
+      const addrs = await lookupPostcodeAddressesUK(q, fetchImpl, {
+        idealPostcodesApiKey: (process.env.IDEAL_POSTCODES_API_KEY ?? '').trim() || undefined,
+        getAddressApiKey: (process.env.GETADDRESS_API_KEY ?? '').trim() || undefined,
+      });
+      if (addrs.length > 0) {
+        return c.json({ s: addrs, fullPostcode: true });
+      }
+    }
     const res = await suggestPlacesUK(q, fetchImpl, {
       near: parseLatLon(c.req.query('near') ?? ''),
       tflAppKey: config.tflAppKey,
     });
     return c.json(res);
+  });
+
+  // --- Reverse geocode GPS coordinates to a readable UK street address ---
+  app.get('/api/reverse', async (c) => {
+    const lat = Number.parseFloat(c.req.query('lat') ?? '');
+    const lon = Number.parseFloat(c.req.query('lon') ?? '');
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      return c.json({ err: 'invalid_coords' }, 400);
+    }
+    const rev = await reverseGeocodeUK(lat, lon, fetchImpl);
+    if (!rev) {
+      return c.json({ err: 'reverse_failed' }, 404);
+    }
+    return c.json(rev);
   });
 
   // --- Full watch trip itinerary + signed tile descriptors (Budget <= 8 KB) ---
