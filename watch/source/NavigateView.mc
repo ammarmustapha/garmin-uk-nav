@@ -157,6 +157,14 @@ class NavigateView extends WatchUi.View {
     private var _ax as Number = 227;
     private var _ay as Number = 316;
 
+    // Touch map panning (0.3.6): screen-space offset from (_ax, _ay) while inspecting
+    // the map; heading stays locked while panned and auto re-centers after 15 s idle.
+    const PAN_TIMEOUT_MS = 15000;
+    private var _panX as Number = 0;
+    private var _panY as Number = 0;
+    private var _panHdg as Float = 0.0f;
+    private var _panLastMs as Number = 0;
+
     function initialize(tripData as Dictionary, gps as GpsTracker, startLeg as Number) {
         View.initialize();
         trip = tripData;
@@ -225,6 +233,9 @@ class NavigateView extends WatchUi.View {
         // Free the bitmap while hidden.
         _tile = null;
         _tileStatic = false;
+        _panX = 0;
+        _panY = 0;
+        _panLastMs = 0;
     }
 
     function onGps() as Void {
@@ -244,7 +255,7 @@ class NavigateView extends WatchUi.View {
         var decoding = corridor.decodePending(2, _labX, _labY) > 0;
         if (decoding) {
             moved = true;
-        } else if (_tick % 4 == 2 && _isWalk && _labView && labels.stale(_labX, _labY, _labH, _labKey)) {
+        } else if (_tick % 4 == 2 && _isWalk && _labView && !isPanned() && labels.stale(_labX, _labY, _labH, _labKey)) {
             // Street names: chosen here, in their own callback, never in a frame.
             var pt0 = System.getTimer();
             labels.place(labelCandidates(), _labX, _labY, _labH, _ax, _ay, _labKey);
@@ -254,6 +265,11 @@ class NavigateView extends WatchUi.View {
             moved = true;
         }
         if (_tick % 4 == 0) {
+            if (isPanned() && System.getTimer() - _panLastMs >= PAN_TIMEOUT_MS) {
+                _panX = 0;
+                _panY = 0;
+                _panLastMs = 0;
+            }
             update();
             WatchUi.requestUpdate();
         } else if (moved) {
@@ -340,6 +356,9 @@ class NavigateView extends WatchUi.View {
         _forceTile = true;
         _tile = null;
         _tileStatic = false;
+        _panX = 0;
+        _panY = 0;
+        _panLastMs = 0;
         _legStartMs = System.getTimer();
         _pathVer++;
         labels.clear();
@@ -803,6 +822,44 @@ class NavigateView extends WatchUi.View {
         WatchUi.requestUpdate();
     }
 
+    function canPan() as Boolean {
+        return _isWalk && !_arrived && _legs.size() > 0;
+    }
+
+    function isPanned() as Boolean {
+        return _panX != 0 || _panY != 0;
+    }
+
+    function panBy(dx as Number, dy as Number) as Void {
+        if (!canPan()) {
+            return;
+        }
+        if (!isPanned()) {
+            _panHdg = _drawHdg;
+        }
+        var nx = _panX + dx;
+        var ny = _panY + dy;
+        var lim = _w * 2;
+        if (nx > lim) { nx = lim; }
+        if (nx < -lim) { nx = -lim; }
+        if (ny > lim) { ny = lim; }
+        if (ny < -lim) { ny = -lim; }
+        _panX = nx;
+        _panY = ny;
+        _panLastMs = System.getTimer();
+        WatchUi.requestUpdate();
+    }
+
+    function recenter() as Void {
+        if (!isPanned()) {
+            return;
+        }
+        _panX = 0;
+        _panY = 0;
+        _panLastMs = 0;
+        WatchUi.requestUpdate();
+    }
+
     private function flash(text as String, ms as Number) as Void {
         _flash = text;
         _flashUntil = System.getTimer() + ms;
@@ -1203,7 +1260,7 @@ class NavigateView extends WatchUi.View {
         return mpp;
     }
 
-    // Position on screen of (lat, lon) with the walker at (_ax, _ay), heading `hdg` up.
+    // Position on screen of (lat, lon) with the walker at (_ax + _panX, _ay + _panY), heading `hdg` up.
     private function toScreen(lat as Double, lon as Double, cLat as Double, cLon as Double, hdg as Float, mpp as Float) as Array<Number> {
         var kx = (NavLogic.M_PER_DEG_LAT * Math.cos(cLat * Math.PI / 180.0d)).toFloat();
         var e = ((lon - cLon) * kx).toFloat();
@@ -1213,7 +1270,7 @@ class NavigateView extends WatchUi.View {
         var s = Math.sin(r).toFloat();
         var x = (e * c - n * s) / mpp;
         var y = -(e * s + n * c) / mpp;
-        return [_ax + x.toNumber(), _ay + y.toNumber()] as Array<Number>;
+        return [_ax + _panX + x.toNumber(), _ay + _panY + y.toNumber()] as Array<Number>;
     }
 
     private function drawWalkMap(dc as Graphics.Dc) as Void {
@@ -1240,8 +1297,14 @@ class NavigateView extends WatchUi.View {
         if (!vector && _tile != null) {
             hdg = _tileStatic ? 0.0f : _tileHdg;
         }
+        var panned = isPanned();
+        if (panned && (vector || !_tileStatic)) {
+            hdg = _panHdg;
+        }
         _drawHdg = hdg;
         var mpp = framePixelScale(cLat);
+        var ax = _ax + _panX;
+        var ay = _ay + _panY;
 
 
         // Base map: the corridor streets (vector, rotated every frame), else a raster tile
@@ -1249,12 +1312,12 @@ class NavigateView extends WatchUi.View {
         if (vector) {
             // Cull to the visible circle (plus the width of a road)
             var vr = (_w < _h ? _w : _h) / 2;
-            corridor.draw(dc, Corridor.worldX(cLon), Corridor.worldY(cLat), hdg, _ax, _ay, _w / 2, _h / 2, vr + 6);
+            corridor.draw(dc, Corridor.worldX(cLon), Corridor.worldY(cLat), hdg, ax, ay, _w / 2, _h / 2, vr + 6);
         } else if (tile != null) {
             if (_tileStatic) {
                 var bb = _tileBbox as Array<Numeric>;
                 var pt = GeoMath.projectToTile(cLat, cLon, bb, _w, _h);
-                dc.drawBitmap(_ax - pt[0], _ay - pt[1], tile);
+                dc.drawBitmap(ax - pt[0], ay - pt[1], tile);
             } else {
                 var anchor = toScreen(_tileLat, _tileLon, cLat, cLon, hdg, mpp);
                 dc.drawBitmap(anchor[0] - _w / 2, anchor[1] - (_ay - _bandTop), tile);
@@ -1268,7 +1331,7 @@ class NavigateView extends WatchUi.View {
             var pts = [] as Array<Array<Number>>;
             if (fix && _perp < 25.0f) {
                 // Start at the walker's point on the route.
-                pts.add([_ax, _ay] as Array<Number>);
+                pts.add([ax, ay] as Array<Number>);
                 startI = _seg + 1;
             }
             for (var i = startI; i < path.size(); i++) {
@@ -1304,14 +1367,14 @@ class NavigateView extends WatchUi.View {
             var bp = toScreen(_backLat, _backLon, cLat, cLon, hdg, mpp);
             dc.setColor(C_WARN, Graphics.COLOR_TRANSPARENT);
             dc.setPenWidth(4);
-            var dxl = bp[0] - _ax;
-            var dyl = bp[1] - _ay;
+            var dxl = bp[0] - ax;
+            var dyl = bp[1] - ay;
             var len = Math.sqrt(dxl * dxl + dyl * dyl).toFloat();
             var dashes = (len / 14.0f).toNumber();
             for (var q2 = 0; q2 < dashes; q2 += 2) {
                 var f0 = q2 / dashes.toFloat();
                 var f1 = (q2 + 1) / dashes.toFloat();
-                dc.drawLine(_ax + (dxl * f0).toNumber(), _ay + (dyl * f0).toNumber(), _ax + (dxl * f1).toNumber(), _ay + (dyl * f1).toNumber());
+                dc.drawLine(ax + (dxl * f0).toNumber(), ay + (dyl * f0).toNumber(), ax + (dxl * f1).toNumber(), ay + (dyl * f1).toNumber());
             }
             dc.fillCircle(bp[0], bp[1], 6);
             dc.setPenWidth(1);
@@ -1332,12 +1395,12 @@ class NavigateView extends WatchUi.View {
             _labH = hdg;
             _labView = true;
             labels.measure(dc);
-            _labDrawn = labels.draw(dc, cwx, cwy, hdg, _ax, _ay);
+            _labDrawn = labels.draw(dc, cwx, cwy, hdg, ax, ay);
         }
 
-        // Walker arrow, fixed in the lower middle
+        // Walker arrow, at (ax, ay)
         if (fix) {
-            drawMe(dc, _ax, _ay, _userHdg - hdg, true);
+            drawMe(dc, ax, ay, _userHdg - hdg, true);
         }
     }
 
@@ -1458,6 +1521,9 @@ class NavigateView extends WatchUi.View {
 
     // The note chip under the guidance chip: one at a time, most urgent first.
     private function walkNote() as Array? {
+        if (isPanned()) {
+            return ["Tap to re-center", C_ROUTE];
+        }
         var fix = _gps.hasGoodFix(System.getTimer());
         var backMode = _rerouteOffline && _backDist > 0.0f && !_rerouting;
         if (_rerouting) {
@@ -2013,16 +2079,56 @@ class NavigateView extends WatchUi.View {
 
 class NavigateDelegate extends WatchUi.BehaviorDelegate {
     private var _view as NavigateView;
+    private var _dragX as Number = 0;
+    private var _dragY as Number = 0;
+    private var _dragging as Boolean = false;
 
     function initialize(view as NavigateView) {
         BehaviorDelegate.initialize();
         _view = view;
     }
 
-    // Tap anywhere: toggle the next-turn preview in the bottom strip.
+    // Touch drag on walking map: pan smoothly in any direction.
+    function onDrag(evt as WatchUi.DragEvent) as Boolean {
+        if (!_view.canPan()) {
+            return false;
+        }
+        var type = evt.getType();
+        var c = evt.getCoordinates();
+        var x = c[0];
+        var y = c[1];
+        if (type == WatchUi.DRAG_TYPE_START) {
+            _dragX = x;
+            _dragY = y;
+            _dragging = true;
+            return true;
+        }
+        if (type == WatchUi.DRAG_TYPE_CONTINUE && _dragging) {
+            var dx = x - _dragX;
+            var dy = y - _dragY;
+            if (dx != 0 || dy != 0) {
+                _dragX = x;
+                _dragY = y;
+                _view.panBy(dx, dy);
+            }
+            return true;
+        }
+        if (type == WatchUi.DRAG_TYPE_STOP) {
+            var was = _dragging;
+            _dragging = false;
+            return was;
+        }
+        return false;
+    }
+
+    // Tap anywhere: re-center if panned, else toggle the next-turn preview.
     function onTap(evt as WatchUi.ClickEvent) as Boolean {
         if (_view.isArrived()) {
             _view.exitApp();
+            return true;
+        }
+        if (_view.isPanned()) {
+            _view.recenter();
             return true;
         }
         _view.togglePreview();
@@ -2034,11 +2140,23 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
             _view.exitApp();
             return true;
         }
+        if (_view.isPanned()) {
+            _view.recenter();
+            return true;
+        }
         _view.togglePreview();
         return true;
     }
 
-    // Swipe up / down: next / previous leg (e.g. already on the train).
+    function onBack() as Boolean {
+        if (_view.isPanned()) {
+            _view.recenter();
+            return true;
+        }
+        return false;
+    }
+
+    // Up / Down buttons (and swipe on transit legs): next / previous leg.
     function onNextPage() as Boolean {
         _view.manualLeg(1);
         return true;

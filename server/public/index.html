@@ -262,6 +262,84 @@
       gap: 10px;
     }
 
+    .ac-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      width: 100%;
+    }
+
+    .suggest-list {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: calc(100% + 4px);
+      z-index: 30;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.52);
+    }
+
+    .suggest-item {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border: 0;
+      border-bottom: 1px solid var(--border);
+      background: transparent;
+      color: var(--text);
+      font: inherit;
+      font-size: 14px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    .suggest-item:last-child {
+      border-bottom: 0;
+    }
+
+    .suggest-item:hover,
+    .suggest-item.active {
+      background: rgba(56, 189, 248, 0.16);
+    }
+
+    .suggest-label {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 600;
+    }
+
+    .suggest-kind {
+      flex-shrink: 0;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    .suggest-kind.k-t {
+      color: var(--accent);
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .suggest-kind.k-p {
+      color: var(--green);
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+
     .modes {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
@@ -527,13 +605,19 @@
       <div class="field">
         <label for="fromInput">From</label>
         <div class="input-row">
-          <input type="text" id="fromInput" placeholder="Postcode, station, or GPS" />
+          <div class="ac-wrap">
+            <input type="text" id="fromInput" placeholder="Postcode, station, or GPS" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="fromSuggest" />
+            <div class="suggest-list hidden" id="fromSuggest" role="listbox" aria-label="From address suggestions"></div>
+          </div>
           <button type="button" class="icon-btn" id="gpsBtn" title="Use GPS">GPS</button>
         </div>
       </div>
       <div class="field">
         <label for="toInput">To</label>
-        <input type="text" id="toInput" placeholder="e.g. King's Cross or SW1A 1AA" />
+        <div class="ac-wrap">
+          <input type="text" id="toInput" placeholder="e.g. King's Cross or SW1A 1AA" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="toSuggest" />
+          <div class="suggest-list hidden" id="toSuggest" role="listbox" aria-label="Destination suggestions"></div>
+        </div>
       </div>
       <div class="modes" role="group" aria-label="Travel mode">
         <button type="button" class="mode-btn active" data-mode="transit">Transit</button>
@@ -579,7 +663,10 @@
         </div>
         <div class="field">
           <label for="favQuery" id="favQueryLabel">Home postcode or place</label>
-          <input type="text" id="favQuery" name="q" placeholder="e.g. CR0 2NA or King's Cross" autocomplete="street-address" enterkeyhint="done" required />
+          <div class="ac-wrap">
+            <input type="text" id="favQuery" name="q" placeholder="e.g. CR0 2NA or King's Cross" autocomplete="off" enterkeyhint="done" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="favQuerySuggest" />
+            <div class="suggest-list hidden" id="favQuerySuggest" role="listbox" aria-label="Place suggestions"></div>
+          </div>
         </div>
         <div class="status" id="favStatus" role="status" aria-live="polite"></div>
         <button type="submit" class="btn btn-primary" id="addFavBtn">Save Home</button>
@@ -593,16 +680,30 @@
       let mode = 'transit';
       let currentQueuedId = null;
       let lastGps = null;
-      let favToHint = null; // { value: "lat,lon", name: "Home" }
+      let fromPick = null;     // { display: "East Croydon", q: "51.3752,-0.0928" }
+      let favToHint = null;    // { value: "East Croydon", q: "51.3752,-0.0928", name: "East Croydon" }
+      let favQueryPick = null; // { display: "CR0 2NA", q: "CR0 2NA" }
 
       const $ = (id) => document.getElementById(id);
       const statusBar = $('statusBar');
       const keyCard = $('keyCard');
       const apiKeyInput = $('apiKeyInput');
 
+      $('fromInput').addEventListener('input', () => {
+        if (fromPick && $('fromInput').value.trim() !== fromPick.display) {
+          fromPick = null;
+        }
+      });
+
       $('toInput').addEventListener('input', () => {
         if (favToHint && $('toInput').value.trim() !== favToHint.value) {
           favToHint = null;
+        }
+      });
+
+      $('favQuery').addEventListener('input', () => {
+        if (favQueryPick && $('favQuery').value.trim() !== favQueryPick.display) {
+          favQueryPick = null;
         }
       });
 
@@ -828,9 +929,22 @@
         });
       }
 
+      function resolveFromInput() {
+        const raw = $('fromInput').value.trim();
+        return fromPick && fromPick.display === raw ? fromPick.q : raw;
+      }
+
+      function resolveToInput() {
+        const raw = $('toInput').value.trim();
+        if (favToHint && favToHint.value === raw) {
+          return { to: favToHint.q || favToHint.value, toName: favToHint.name };
+        }
+        return { to: raw, toName: '' };
+      }
+
       $('planBtn').addEventListener('click', async () => {
-        const from = $('fromInput').value.trim();
-        const to = $('toInput').value.trim();
+        const from = resolveFromInput();
+        const { to, toName } = resolveToInput();
         if (!from || !to) {
           showStatus('Enter both From and To locations.', 'err');
           return;
@@ -838,7 +952,7 @@
         showStatus('Planning route…');
         try {
           const qs = new URLSearchParams({ from, to, mode });
-          if (favToHint && favToHint.value === to) qs.set('toName', favToHint.name);
+          if (toName) qs.set('toName', toName);
           if (lastGps) qs.set('near', lastGps);
           const plan = await apiFetch('/api/plan?' + qs.toString());
           clearStatus();
@@ -849,8 +963,8 @@
       });
 
       $('sendBtn').addEventListener('click', async () => {
-        const from = $('fromInput').value.trim();
-        const to = $('toInput').value.trim();
+        const from = resolveFromInput();
+        const { to, toName } = resolveToInput();
         if (!from || !to) {
           showStatus('Enter both From and To locations.', 'err');
           return;
@@ -858,7 +972,7 @@
         showStatus('Planning & sending to watch…');
         try {
           const payload = { from, to, mode };
-          if (favToHint && favToHint.value === to) payload.toName = favToHint.name;
+          if (toName) payload.toName = toName;
           if (lastGps) payload.near = lastGps;
           const res = await apiFetch('/api/queue', {
             method: 'POST',
@@ -1066,12 +1180,13 @@
         e.preventDefault();
         let slot = getSelectedSlot();
         const rawName = $('favName').value.trim();
-        const q = $('favQuery').value.trim();
+        const rawQ = $('favQuery').value.trim();
+        const q = favQueryPick && favQueryPick.display === rawQ ? favQueryPick.q : rawQ;
         // If user typed "Home" or "Work" while Favourite was selected, route to that slot automatically.
         if (!slot && (rawName.toLowerCase() === 'home' || rawName.toLowerCase() === 'work')) {
           slot = rawName.toLowerCase();
         }
-        const n = slot ? q : rawName;
+        const n = slot ? rawQ : rawName;
 
         if (!slot && !rawName) {
           $('favName').setAttribute('aria-invalid', 'true');
@@ -1100,6 +1215,7 @@
           });
           $('favName').value = '';
           $('favQuery').value = '';
+          favQueryPick = null;
           if (slot === 'home' || slot === 'work') {
             placesState[slot] = saved;
             renderPlaces(placesState.home, placesState.work);
@@ -1116,6 +1232,152 @@
         } finally {
           submitBtn.disabled = false;
         }
+      });
+
+      const KIND_LABELS = { t: 'Station', p: 'Postcode', o: 'Place' };
+      const LATLON_RE = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
+
+      function attachAutocomplete(input, listEl, onPick) {
+        let timer = null;
+        let seq = 0;
+        let items = [];
+        let activeIdx = -1;
+        let controller = null;
+
+        function close() {
+          items = [];
+          activeIdx = -1;
+          listEl.innerHTML = '';
+          listEl.classList.add('hidden');
+          input.setAttribute('aria-expanded', 'false');
+          input.removeAttribute('aria-activedescendant');
+        }
+
+        function setActive(idx) {
+          activeIdx = idx;
+          const btns = listEl.querySelectorAll('.suggest-item');
+          btns.forEach((b, i) => {
+            const on = i === idx;
+            b.classList.toggle('active', on);
+            b.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          if (idx >= 0 && btns[idx]) {
+            input.setAttribute('aria-activedescendant', btns[idx].id);
+          } else {
+            input.removeAttribute('aria-activedescendant');
+          }
+        }
+
+        function choose(item) {
+          close();
+          onPick(item);
+        }
+
+        function render(list) {
+          items = list;
+          activeIdx = -1;
+          listEl.innerHTML = '';
+          if (!list.length) {
+            close();
+            return;
+          }
+          list.forEach((item, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'suggest-item';
+            btn.id = `${listEl.id}-opt-${idx}`;
+            btn.setAttribute('role', 'option');
+            btn.setAttribute('aria-selected', 'false');
+
+            const lbl = document.createElement('span');
+            lbl.className = 'suggest-label';
+            lbl.textContent = item.l;
+
+            const kind = document.createElement('span');
+            kind.className = `suggest-kind k-${item.k || 'o'}`;
+            kind.textContent = KIND_LABELS[item.k] || 'Place';
+
+            btn.appendChild(lbl);
+            btn.appendChild(kind);
+            btn.addEventListener('pointerdown', (e) => {
+              e.preventDefault();
+              choose(item);
+            });
+            btn.addEventListener('click', () => choose(item));
+            listEl.appendChild(btn);
+          });
+          listEl.classList.remove('hidden');
+          input.setAttribute('aria-expanded', 'true');
+        }
+
+        async function fetchSuggestions(raw) {
+          if (controller) controller.abort();
+          const mySeq = ++seq;
+          const key = (localStorage.getItem(KEY_STORAGE) || '').trim();
+          if (!key) return;
+          controller = new AbortController();
+          try {
+            const qs = new URLSearchParams({ q: raw });
+            if (lastGps) qs.set('near', lastGps);
+            const res = await fetch('/api/suggest?' + qs.toString(), {
+              headers: authHeaders(),
+              signal: controller.signal,
+            });
+            if (!res.ok || mySeq !== seq) return;
+            const data = await res.json();
+            if (mySeq !== seq) return;
+            if (document.activeElement !== input) return;
+            render(Array.isArray(data.s) ? data.s : []);
+          } catch {
+            // Aborted or offline — stay quiet while typing.
+          }
+        }
+
+        input.addEventListener('input', () => {
+          clearTimeout(timer);
+          const raw = input.value.trim();
+          if (raw.length < 2 || LATLON_RE.test(raw)) {
+            if (controller) controller.abort();
+            close();
+            return;
+          }
+          timer = setTimeout(() => fetchSuggestions(raw), 180);
+        });
+
+        input.addEventListener('keydown', (e) => {
+          if (e.isComposing || !items.length) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActive((activeIdx + 1) % items.length);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActive(activeIdx <= 0 ? items.length - 1 : activeIdx - 1);
+          } else if (e.key === 'Enter' && activeIdx >= 0) {
+            e.preventDefault();
+            choose(items[activeIdx]);
+          } else if (e.key === 'Escape') {
+            close();
+          }
+        });
+
+        input.addEventListener('blur', () => {
+          setTimeout(close, 150);
+        });
+      }
+
+      attachAutocomplete($('fromInput'), $('fromSuggest'), (item) => {
+        $('fromInput').value = item.l;
+        fromPick = { display: item.l, q: item.q };
+      });
+
+      attachAutocomplete($('toInput'), $('toSuggest'), (item) => {
+        $('toInput').value = item.l;
+        favToHint = { value: item.l, q: item.q, name: item.l };
+      });
+
+      attachAutocomplete($('favQuery'), $('favQuerySuggest'), (item) => {
+        $('favQuery').value = item.l;
+        favQueryPick = { display: item.l, q: item.q };
       });
 
       syncPlaceFormUI();
