@@ -491,22 +491,26 @@ class CorridorMap {
     // that square is under half the area of one centred on the walker.
     // Returns the number of line segments drawn.
     function draw(dc as Graphics.Dc, wx as Double, wy as Double, hdg as Float, ax as Number, ay as Number,
-            vcx as Number, vcy as Number, vr as Number) as Number {
+            vcx as Number, vcy as Number, vr as Number, scale as Float) as Number {
         var r = hdg * Math.PI / 180.0f;
         var c = Math.cos(r).toFloat();
         var s = Math.sin(r).toFloat();
+        var inv = (scale > 0.05f) ? (1.0f / scale) : 1.0f;
         // Screen offset of the circle's centre from the walker, back into world pixels
-        var ex = (vcx - ax).toFloat();
-        var ey = (vcy - ay).toFloat();
+        var ex = (vcx - ax).toFloat() * inv;
+        var ey = (vcy - ay).toFloat() * inv;
         var vwx = wx + (ex * c - ey * s);
         var vwy = wy + (ex * s + ey * c);
-        var minX = vwx - vr;
-        var maxX = vwx + vr;
-        var minY = vwy - vr;
-        var maxY = vwy + vr;
+        var wr = vr.toFloat() * inv;
+        var minX = vwx - wr;
+        var maxX = vwx + wr;
+        var minY = vwy - wr;
+        var maxY = vwy + wr;
+        var cs = c * scale;
+        var ss = s * scale;
         var segs = 0;
         // Two passes: roads and rail, then paths on top. Colours/widths per class.
-        var widths = [6, 4, 2, 2] as Array<Number>;
+        var widths = (scale < 0.7f) ? ([4, 3, 1, 1] as Array<Number>) : ([6, 4, 2, 2] as Array<Number>);
         var colors = [0x9AA8BD, 0x5E6C82, 0x4F6A70, 0x6B5BA6] as Array<Number>;
         for (var pass = 0; pass < 2; pass++) {
             for (var i = 0; i < cx.size(); i++) {
@@ -560,8 +564,8 @@ class CorridorMap {
                         var p = d[p0 + j];
                         var dx = (p & 1023) - bx;
                         var dy = (p >> 10) - by;
-                        var sx = ax + (dx * c + dy * s).toNumber();
-                        var sy = ay + (dy * c - dx * s).toNumber();
+                        var sx = ax + (dx * cs + dy * ss).toNumber();
+                        var sy = ay + (dy * cs - dx * ss).toNumber();
                         if (j > 0) {
                             dc.drawLine(px, py, sx, sy);
                             segs++;

@@ -157,13 +157,19 @@ class NavigateView extends WatchUi.View {
     private var _ax as Number = 227;
     private var _ay as Number = 316;
 
-    // Touch map panning (0.3.6): screen-space offset from (_ax, _ay) while inspecting
-    // the map; heading stays locked while panned and auto re-centers after 15 s idle.
+    // Touch map panning & zoom (0.3.6 / 0.3.7): screen-space offset from (_ax, _ay)
+    // and vector scale while browsing the map; heading stays locked while panned.
     const PAN_TIMEOUT_MS = 15000;
     private var _panX as Number = 0;
     private var _panY as Number = 0;
     private var _panHdg as Float = 0.0f;
     private var _panLastMs as Number = 0;
+    private var _zoomLevels as Array<Float> = [0.5f, 0.75f, 1.0f, 1.5f] as Array<Float>;
+    private var _zoomIdx as Number = 2;
+    private var _zoomBtnX as Number = 360;
+    private var _zoomPlusY as Number = 165;
+    private var _zoomMinusY as Number = 225;
+    private var _zoomBtnR as Number = 22;
 
     function initialize(tripData as Dictionary, gps as GpsTracker, startLeg as Number) {
         View.initialize();
@@ -191,12 +197,18 @@ class NavigateView extends WatchUi.View {
         _noteCy = _chipCy + _chipH / 2 + 8 + dc.getFontHeight(Graphics.FONT_XTINY) / 2 + 4;
         _ax = _w / 2;
         _ay = (_h * 65) / 100;
+        _zoomBtnR = (_w * 52) / 1000;
+        if (_zoomBtnR < 18) { _zoomBtnR = 18; }
+        _zoomBtnX = _w - _zoomBtnR - 10;
+        _zoomPlusY = (_h * 45) / 100;
+        _zoomMinusY = _zoomPlusY + _zoomBtnR * 2 + 12;
         labels.setup(dc);
-        // Labels stay clear of the guidance chip, the note slot and the strip.
+        // Labels stay clear of the guidance chip, the note slot, zoom buttons and the strip.
         var fx = dc.getFontHeight(Graphics.FONT_XTINY) + 8;
         labels.avoid = [
             [_w / 2 - 110, _chipCy - _chipH / 2, _w / 2 + 110, _chipCy + _chipH / 2],
             [_w / 2 - 120, _noteCy - fx / 2, _w / 2 + 120, _noteCy + fx / 2],
+            [_zoomBtnX - _zoomBtnR - 4, _zoomPlusY - _zoomBtnR - 4, _w, _zoomMinusY + _zoomBtnR + 4],
             [0, _stripTop, _w, _h]
         ] as Array<Array<Number>>;
         labels.meX = _ax;
@@ -236,6 +248,7 @@ class NavigateView extends WatchUi.View {
         _panX = 0;
         _panY = 0;
         _panLastMs = 0;
+        _zoomIdx = 2;
     }
 
     function onGps() as Void {
@@ -359,6 +372,7 @@ class NavigateView extends WatchUi.View {
         _panX = 0;
         _panY = 0;
         _panLastMs = 0;
+        _zoomIdx = 2;
         _legStartMs = System.getTimer();
         _pathVer++;
         labels.clear();
@@ -830,6 +844,64 @@ class NavigateView extends WatchUi.View {
         return _panX != 0 || _panY != 0;
     }
 
+    function isZoomed() as Boolean {
+        return _zoomIdx != 2;
+    }
+
+    function currentZoom() as Float {
+        return _zoomLevels[_zoomIdx];
+    }
+
+    function zoomLabel() as String {
+        if (_zoomIdx == 0) { return "0.5x"; }
+        if (_zoomIdx == 1) { return "0.75x"; }
+        if (_zoomIdx == 3) { return "1.5x"; }
+        return "1x";
+    }
+
+    function zoomBy(delta as Number) as Void {
+        if (!canPan()) {
+            return;
+        }
+        var next = _zoomIdx + delta;
+        if (next < 0) { next = 0; }
+        if (next >= _zoomLevels.size()) { next = _zoomLevels.size() - 1; }
+        if (next == _zoomIdx) {
+            return;
+        }
+        var oldScale = _zoomLevels[_zoomIdx];
+        var newScale = _zoomLevels[next];
+        var ratio = newScale / oldScale;
+        _panX = (_panX * ratio).toNumber();
+        _panY = (_panY * ratio).toNumber();
+        _zoomIdx = next;
+        if (isPanned()) {
+            _panLastMs = System.getTimer();
+        }
+        WatchUi.requestUpdate();
+    }
+
+    function handleMapTap(coords as Array<Number>) as Boolean {
+        if (!canPan()) {
+            return false;
+        }
+        var tx = coords[0];
+        var ty = coords[1];
+        var hitR = _zoomBtnR + 10;
+        var dx = tx - _zoomBtnX;
+        var dPlus = ty - _zoomPlusY;
+        if (dx * dx + dPlus * dPlus <= hitR * hitR) {
+            zoomBy(1);
+            return true;
+        }
+        var dMinus = ty - _zoomMinusY;
+        if (dx * dx + dMinus * dMinus <= hitR * hitR) {
+            zoomBy(-1);
+            return true;
+        }
+        return false;
+    }
+
     function panBy(dx as Number, dy as Number) as Void {
         if (!canPan()) {
             return;
@@ -851,12 +923,13 @@ class NavigateView extends WatchUi.View {
     }
 
     function recenter() as Void {
-        if (!isPanned()) {
+        if (!isPanned() && !isZoomed()) {
             return;
         }
         _panX = 0;
         _panY = 0;
         _panLastMs = 0;
+        _zoomIdx = 2;
         WatchUi.requestUpdate();
     }
 
@@ -1234,6 +1307,7 @@ class NavigateView extends WatchUi.View {
         var hasFlash = _flash.length() > 0 && System.getTimer() < _flashUntil;
         if (_isWalk) {
             drawWalkMap(dc);
+            drawZoomControls(dc);
             drawWalkBanner(dc);
             // Draw flash pill before drawBottomStrip: drawBottomStrip uses dc.setFill()
             // for translucency, which takes precedence over dc.setColor() on subsequent fills.
@@ -1302,7 +1376,8 @@ class NavigateView extends WatchUi.View {
             hdg = _panHdg;
         }
         _drawHdg = hdg;
-        var mpp = framePixelScale(cLat);
+        var zoom = (vector || _tile == null) ? currentZoom() : 1.0f;
+        var mpp = framePixelScale(cLat) / zoom;
         var ax = _ax + _panX;
         var ay = _ay + _panY;
 
@@ -1312,7 +1387,7 @@ class NavigateView extends WatchUi.View {
         if (vector) {
             // Cull to the visible circle (plus the width of a road)
             var vr = (_w < _h ? _w : _h) / 2;
-            corridor.draw(dc, Corridor.worldX(cLon), Corridor.worldY(cLat), hdg, ax, ay, _w / 2, _h / 2, vr + 6);
+            corridor.draw(dc, Corridor.worldX(cLon), Corridor.worldY(cLat), hdg, ax, ay, _w / 2, _h / 2, vr + 6, zoom);
         } else if (tile != null) {
             if (_tileStatic) {
                 var bb = _tileBbox as Array<Numeric>;
@@ -1395,13 +1470,40 @@ class NavigateView extends WatchUi.View {
             _labH = hdg;
             _labView = true;
             labels.measure(dc);
-            _labDrawn = labels.draw(dc, cwx, cwy, hdg, ax, ay);
+            _labDrawn = labels.draw(dc, cwx, cwy, hdg, ax, ay, zoom);
         }
 
         // Walker arrow, at (ax, ay)
         if (fix) {
             drawMe(dc, ax, ay, _userHdg - hdg, true);
         }
+    }
+
+    // Compact + / - touch zoom buttons on the right rim of the walking map.
+    private function drawZoomControls(dc as Graphics.Dc) as Void {
+        if (!System.getDeviceSettings().isTouchScreen) {
+            return;
+        }
+        var r = _zoomBtnR;
+        var canIn = _zoomIdx + 1 < _zoomLevels.size();
+        var canOut = _zoomIdx > 0;
+        drawZoomButton(dc, _zoomBtnX, _zoomPlusY, r, true, canIn);
+        drawZoomButton(dc, _zoomBtnX, _zoomMinusY, r, false, canOut);
+    }
+
+    private function drawZoomButton(dc as Graphics.Dc, cx as Number, cy as Number, r as Number, isPlus as Boolean, enabled as Boolean) as Void {
+        dc.setColor(C_BANNER, Graphics.COLOR_TRANSPARENT);
+        dc.fillCircle(cx, cy, r);
+        dc.setPenWidth(2);
+        dc.setColor(enabled ? C_ROUTE : 0x334155, Graphics.COLOR_TRANSPARENT);
+        dc.drawCircle(cx, cy, r);
+        var arm = (r * 45) / 100;
+        dc.setColor(enabled ? Graphics.COLOR_WHITE : 0x475569, Graphics.COLOR_TRANSPARENT);
+        dc.drawLine(cx - arm, cy, cx + arm, cy);
+        if (isPlus) {
+            dc.drawLine(cx, cy - arm, cx, cy + arm);
+        }
+        dc.setPenWidth(1);
     }
 
     // Street-name candidates, most useful first:
@@ -1522,7 +1624,11 @@ class NavigateView extends WatchUi.View {
     // The note chip under the guidance chip: one at a time, most urgent first.
     private function walkNote() as Array? {
         if (isPanned()) {
-            return ["Tap to re-center", C_ROUTE];
+            var zTxt = isZoomed() ? (" · " + zoomLabel()) : "";
+            return ["Tap to re-center" + zTxt, C_ROUTE];
+        }
+        if (isZoomed()) {
+            return ["Zoom " + zoomLabel() + " · Tap to reset", C_ROUTE];
         }
         var fix = _gps.hasGoodFix(System.getTimer());
         var backMode = _rerouteOffline && _backDist > 0.0f && !_rerouting;
@@ -2121,13 +2227,16 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
         return false;
     }
 
-    // Tap anywhere: re-center if panned, else toggle the next-turn preview.
+    // Tap zoom buttons, or re-center if panned/zoomed, else toggle next-turn preview.
     function onTap(evt as WatchUi.ClickEvent) as Boolean {
         if (_view.isArrived()) {
             _view.exitApp();
             return true;
         }
-        if (_view.isPanned()) {
+        if (_view.handleMapTap(evt.getCoordinates())) {
+            return true;
+        }
+        if (_view.isPanned() || _view.isZoomed()) {
             _view.recenter();
             return true;
         }
@@ -2140,7 +2249,7 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
             _view.exitApp();
             return true;
         }
-        if (_view.isPanned()) {
+        if (_view.isPanned() || _view.isZoomed()) {
             _view.recenter();
             return true;
         }
@@ -2149,7 +2258,7 @@ class NavigateDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onBack() as Boolean {
-        if (_view.isPanned()) {
+        if (_view.isPanned() || _view.isZoomed()) {
             _view.recenter();
             return true;
         }

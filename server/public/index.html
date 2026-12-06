@@ -560,6 +560,100 @@
     .hidden {
       display: none !important;
     }
+
+    dialog.map-dialog {
+      width: min(94vw, 460px);
+      max-height: 90dvh;
+      padding: 0;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+      overflow: hidden;
+    }
+
+    dialog.map-dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      overflow: hidden;
+      overscroll-behavior: contain;
+      background: rgba(4, 9, 15, 0.78);
+    }
+
+    .map-dlg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .map-dlg-head h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .map-dlg-head-btns {
+      display: flex;
+      gap: 6px;
+    }
+
+    .map-stage {
+      position: relative;
+      width: 100%;
+      height: 52dvh;
+      min-height: 260px;
+      max-height: 400px;
+      background: #0b1117;
+    }
+
+    #pinMap {
+      width: 100%;
+      height: 100%;
+    }
+
+    .map-pin-center {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -100%);
+      pointer-events: none;
+      z-index: 600;
+      font-size: 28px;
+      line-height: 1;
+      filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.75));
+    }
+
+    .map-dlg-foot {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .map-addr {
+      font-size: 13px;
+      color: var(--text);
+      font-weight: 600;
+      min-height: 20px;
+      word-break: break-word;
+    }
+
+    .map-addr.muted {
+      color: var(--muted);
+      font-weight: 500;
+    }
   </style>
 </head>
 <body>
@@ -569,7 +663,7 @@
         <img src="/icon.svg" alt="" width="30" height="30" />
         <div>
           <h1>Garmin UK Nav</h1>
-          <small>Send to Watch • <span id="appVer">v0.3.6</span></small>
+          <small>Send to Watch • <span id="appVer">v0.3.7</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -612,13 +706,17 @@
             <div class="suggest-list hidden" id="fromSuggest" role="listbox" aria-label="From address suggestions"></div>
           </div>
           <button type="button" class="icon-btn" id="gpsBtn" title="Use GPS">GPS</button>
+          <button type="button" class="icon-btn" id="fromMapBtn" title="Pick From on map">Map</button>
         </div>
       </div>
       <div class="field">
         <label for="toInput">To</label>
-        <div class="ac-wrap">
-          <input type="text" id="toInput" placeholder="e.g. King's Cross or SW1A 1AA" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="toSuggest" />
-          <div class="suggest-list hidden" id="toSuggest" role="listbox" aria-label="Destination suggestions"></div>
+        <div class="input-row">
+          <div class="ac-wrap">
+            <input type="text" id="toInput" placeholder="e.g. King's Cross or SW1A 1AA" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="toSuggest" />
+            <div class="suggest-list hidden" id="toSuggest" role="listbox" aria-label="Destination suggestions"></div>
+          </div>
+          <button type="button" class="icon-btn" id="toMapBtn" title="Pick destination on map">Map</button>
         </div>
       </div>
       <div class="modes" role="group" aria-label="Travel mode">
@@ -665,9 +763,12 @@
         </div>
         <div class="field">
           <label for="favQuery" id="favQueryLabel">Home postcode or place</label>
-          <div class="ac-wrap">
-            <input type="text" id="favQuery" name="q" placeholder="e.g. CR0 2NA or King's Cross" autocomplete="off" enterkeyhint="done" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="favQuerySuggest" />
-            <div class="suggest-list hidden" id="favQuerySuggest" role="listbox" aria-label="Place suggestions"></div>
+          <div class="input-row">
+            <div class="ac-wrap">
+              <input type="text" id="favQuery" name="q" placeholder="e.g. CR0 2NA or King's Cross" autocomplete="off" enterkeyhint="done" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="favQuerySuggest" />
+              <div class="suggest-list hidden" id="favQuerySuggest" role="listbox" aria-label="Place suggestions"></div>
+            </div>
+            <button type="button" class="icon-btn" id="favMapBtn" title="Pick place on map">Map</button>
           </div>
         </div>
         <div class="status" id="favStatus" role="status" aria-live="polite"></div>
@@ -675,6 +776,24 @@
       </form>
     </section>
   </main>
+
+  <dialog class="map-dialog" id="mapDialog" closedby="any" aria-labelledby="mapDialogTitle">
+    <div class="map-dlg-head">
+      <h1 id="mapDialogTitle">Pick location on map</h1>
+      <div class="map-dlg-head-btns">
+        <button type="button" class="btn btn-sm" id="mapGpsBtn">My GPS</button>
+        <button type="button" class="btn btn-sm" id="mapCloseBtn" aria-label="Close map">Close</button>
+      </div>
+    </div>
+    <div class="map-stage">
+      <div id="pinMap"></div>
+      <div class="map-pin-center" aria-hidden="true">📍</div>
+    </div>
+    <div class="map-dlg-foot">
+      <div class="map-addr muted" id="mapAddrText" role="status" aria-live="polite">Drag or tap the map to drop a pin…</div>
+      <button type="button" class="btn btn-primary" id="mapUseBtn" autofocus>Use This Location</button>
+    </div>
+  </dialog>
 
   <script>
     (() => {
@@ -1441,8 +1560,159 @@
         }
       }
 
+      // --- Interactive Map Pin-Drop Dialog (lazy-loads Leaflet on first open) ---
+      const mapDialog = $('mapDialog');
+      const mapAddrText = $('mapAddrText');
+      let leafletPromise = null;
+      let pinMap = null;
+      let mapTarget = 'to'; // 'from' | 'to' | 'fav'
+      let mapPin = { lat: 51.5074, lon: -0.1278, label: '' };
+      let mapRevTimer = null;
+      let mapRevSeq = 0;
+
+      // Fallback light-dismiss for browsers without <dialog closedby="any">
+      if (!('closedBy' in HTMLDialogElement.prototype)) {
+        const outside = (e, d) => {
+          const r = d.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        mapDialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e, mapDialog); });
+        mapDialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e, mapDialog)) mapDialog.close(); });
+      }
+
+      mapDialog.addEventListener('close', () => {
+        mapDialog.returnValue = '';
+      });
+
+      function loadLeaflet() {
+        if (window.L) return Promise.resolve(window.L);
+        if (leafletPromise) return leafletPromise;
+        leafletPromise = new Promise((resolve, reject) => {
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+          document.head.appendChild(link);
+          const sc = document.createElement('script');
+          sc.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+          sc.onload = () => resolve(window.L);
+          sc.onerror = () => reject(new Error('Could not load map library.'));
+          document.head.appendChild(sc);
+        });
+        return leafletPromise;
+      }
+
+      async function reverseMapCenter(lat, lon) {
+        const seq = ++mapRevSeq;
+        mapPin = { lat, lon, label: `${lat.toFixed(5)},${lon.toFixed(5)}` };
+        mapAddrText.textContent = 'Looking up street address…';
+        mapAddrText.className = 'map-addr muted';
+        try {
+          const rev = await apiFetch(`/api/reverse?lat=${encodeURIComponent(lat.toFixed(5))}&lon=${encodeURIComponent(lon.toFixed(5))}`);
+          if (seq !== mapRevSeq) return;
+          if (rev && rev.label) {
+            mapPin.label = rev.label;
+            mapAddrText.textContent = rev.label;
+            mapAddrText.className = 'map-addr';
+            return;
+          }
+        } catch {}
+        if (seq !== mapRevSeq) return;
+        mapAddrText.textContent = `Pinned: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+        mapAddrText.className = 'map-addr';
+      }
+
+      function scheduleMapReverse() {
+        if (!pinMap) return;
+        clearTimeout(mapRevTimer);
+        const c = pinMap.getCenter();
+        mapRevTimer = setTimeout(() => reverseMapCenter(c.lat, c.lng), 260);
+      }
+
+      async function openMapPicker(target) {
+        mapTarget = target;
+        const titleMap = { from: 'Pick start on map', to: 'Pick destination on map', fav: 'Pick saved place on map' };
+        $('mapDialogTitle').textContent = titleMap[target] || 'Pick location on map';
+        mapDialog.showModal();
+        mapAddrText.textContent = 'Loading map…';
+        mapAddrText.className = 'map-addr muted';
+
+        // Pick a sensible initial center: lastGps > current London default
+        let initLat = 51.5074;
+        let initLon = -0.1278;
+        if (lastGps && LATLON_RE.test(lastGps)) {
+          const [a, b] = lastGps.split(',').map(Number);
+          if (Number.isFinite(a) && Number.isFinite(b)) { initLat = a; initLon = b; }
+        }
+        try {
+          const L = await loadLeaflet();
+          if (!pinMap) {
+            pinMap = L.map('pinMap', { zoomControl: true, attributionControl: false }).setView([initLat, initLon], 15);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+              maxZoom: 19,
+              subdomains: 'abcd',
+            }).addTo(pinMap);
+            pinMap.on('moveend', scheduleMapReverse);
+            pinMap.on('click', (ev) => {
+              pinMap.panTo(ev.latlng, { animate: true });
+            });
+          } else {
+            pinMap.setView([initLat, initLon], Math.max(pinMap.getZoom(), 15), { animate: false });
+          }
+          setTimeout(() => {
+            pinMap.invalidateSize();
+            scheduleMapReverse();
+          }, 80);
+        } catch (err) {
+          mapAddrText.textContent = err.message || 'Could not load map.';
+        }
+      }
+
+      $('fromMapBtn').addEventListener('click', () => openMapPicker('from'));
+      $('toMapBtn').addEventListener('click', () => openMapPicker('to'));
+      $('favMapBtn').addEventListener('click', () => openMapPicker('fav'));
+      $('mapCloseBtn').addEventListener('click', () => mapDialog.close());
+
+      $('mapGpsBtn').addEventListener('click', () => {
+        if (!navigator.geolocation || !pinMap) return;
+        mapAddrText.textContent = 'Locating via GPS…';
+        mapAddrText.className = 'map-addr muted';
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            lastGps = `${pos.coords.latitude.toFixed(5)},${pos.coords.longitude.toFixed(5)}`;
+            pinMap.setView([pos.coords.latitude, pos.coords.longitude], 16, { animate: true });
+          },
+          () => { mapAddrText.textContent = 'Could not get GPS fix.'; },
+          { enableHighAccuracy: true, timeout: 8000 },
+        );
+      });
+
+      $('mapUseBtn').addEventListener('click', () => {
+        const coord = `${mapPin.lat.toFixed(5)},${mapPin.lon.toFixed(5)}`;
+        const label = mapPin.label || coord;
+        if (mapTarget === 'from') {
+          $('fromInput').value = label;
+          fromPick = { display: label, q: coord };
+        } else if (mapTarget === 'to') {
+          $('toInput').value = label;
+          favToHint = { value: label, q: coord, name: label };
+        } else {
+          $('favQuery').value = label;
+          favQueryPick = { display: label, q: coord };
+        }
+        mapDialog.close();
+      });
+
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        let swReloading = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (swReloading) return;
+          swReloading = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.register('/sw.js').then((reg) => {
+          reg.update().catch(() => {});
+        }).catch(() => {});
       }
 
       applyShareParams();
