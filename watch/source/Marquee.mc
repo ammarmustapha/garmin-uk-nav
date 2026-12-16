@@ -32,7 +32,7 @@ class Marquee {
     const SPEED_PX_S = 36;
     const START_HOLD_MS = 1000;
     const END_HOLD_MS = 1200;
-    const TICK_MS = 100;
+    const TICK_MS = 220;
     const EDGE_PAD = 6;
 
     private var _visible as Boolean = false;

@@ -96,12 +96,12 @@ class OfflineDownloaderView extends WatchUi.View {
         // Outer progress ring
         var total = (_tiles.size() > 0) ? _tiles.size() : 1;
         var pct = _done ? 100 : ((_cur * 100) / total);
-        dc.setColor(0x1E293B, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x162921, Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(8);
         dc.drawCircle(w / 2, h / 2, (w / 2) - 16);
 
         if (pct > 0) {
-            dc.setColor(_done ? 0x22C55E : 0x0098D4, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(_done ? 0x22C55E : 0x34D399, Graphics.COLOR_TRANSPARENT);
             var endDeg = 90 - ((pct * 360) / 100);
             dc.drawArc(w / 2, h / 2, (w / 2) - 16, Graphics.ARC_CLOCKWISE, 90, endDeg);
         }

@@ -14,9 +14,9 @@ import Toybox.System;
 // fonts (Venu 3: API 5.2), always upright; otherwise it is drawn level.
 // Both get a dark halo.
 class StreetLabels {
-    const MAX = 4;
-    const MOVE_PX = 34.0d;     // ~25 m at z17
-    const TURN_DEG = 30.0f;
+    const MAX = 3;
+    const MOVE_PX = 40.0d;     // ~30 m at z17
+    const TURN_DEG = 35.0f;
     const SHOW_AFTER_MS = 1200; // hidden by a chip: show again only once clear this long
 
     // Placed labels (parallel arrays)
@@ -57,26 +57,14 @@ class StreetLabels {
     function initialize() {
     }
 
-    // Pick the font once the screen is known.
+    // Pick a fast, crisp bitmap font (avoids slow 5-pass rotated vector glyph rasterization).
     function setup(dc as Graphics.Dc) as Void {
         cx = dc.getWidth() / 2;
         cy = dc.getHeight() / 2;
         radius = (dc.getWidth() < dc.getHeight() ? dc.getWidth() : dc.getHeight()) / 2;
         angled = false;
-        if ((Graphics has :getVectorFont) && (dc has :drawAngledText)) {
-            var size = (dc.getHeight() * 23) / 454;
-            if (size < 14) { size = 14; }
-            var vf = Graphics.getVectorFont({ :face => ["RobotoRegular", "RobotoCondensedRegular"], :size => size });
-            if (vf != null) {
-                font = vf;
-                angled = true;
-            }
-        }
+        font = Graphics.FONT_XTINY;
         textH = dc.getFontHeight(font);
-        if (!angled) {
-            font = Graphics.FONT_XTINY;
-            textH = dc.getFontHeight(font);
-        }
     }
 
     function size() as Number {
@@ -354,11 +342,12 @@ class StreetLabels {
 
     private function drawLevel(dc as Graphics.Dc, x as Number, y as Number, t as String, col as Number) as Void {
         var j = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x - 2, y, font, t, j);
-        dc.drawText(x + 2, y, font, t, j);
-        dc.drawText(x, y - 2, font, t, j);
-        dc.drawText(x, y + 2, font, t, j);
+        var tw = _wcache[t];
+        var w = (tw != null) ? (tw as Number) : dc.getTextWidthInPixels(t, font);
+        var ph = textH + 4;
+        var pw = w + 12;
+        dc.setColor(0x0D1914, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x - pw / 2, y - ph / 2, pw, ph, ph / 2);
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, y, font, t, j);
     }

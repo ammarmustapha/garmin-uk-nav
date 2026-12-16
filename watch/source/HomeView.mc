@@ -192,7 +192,7 @@ class HomeView extends WatchUi.View {
         }
 
         var titleY = (h * 30) / 100;
-        dc.setColor(0x0098D4, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x34D399, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, titleY, Graphics.FONT_MEDIUM, "UK Transit Nav", Graphics.TEXT_JUSTIFY_CENTER);
         // Small, dim version just under the title, so it is clear which build is installed.
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);

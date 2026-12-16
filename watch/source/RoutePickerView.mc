@@ -229,7 +229,7 @@ class RoutePickerView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
         // Destination (what was typed, or the resolved place name)
-        dc.setColor(0x0098D4, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x34D399, Graphics.COLOR_TRANSPARENT);
         _mq.drawCentered(dc, 1, (h * 26) / 100, Graphics.FONT_SMALL, _label);
         // Searching... / error title
         dc.setColor(_isError ? 0xF87171 : Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);

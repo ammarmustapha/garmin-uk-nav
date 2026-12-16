@@ -124,7 +124,7 @@ export async function fetchOrCacheBaseTile(
 }
 
 /** Active walking leg colour in Navigate (bright cyan reads well on the dark base map). */
-export const NAV_WALK_COLOR = '22D3EE';
+export const NAV_WALK_COLOR = '34D399';
 
 export interface OverlayOptions {
   /** Black out the corners outside a round screen (only for full-screen square tiles). Default true. */
@@ -199,7 +199,7 @@ export function buildRouteOverlaySvg(
     const dim = hasFocus && !isFocus;
     const dash = isWalk && !isFocus ? ` stroke-dasharray="${(6 * scale).toFixed(1)} ${(5 * scale).toFixed(1)}"` : '';
     let strokeW = isWalk ? walkWidth : transitWidth;
-    let color = /^[0-9A-F]{6}$/i.test(lg.c) ? lg.c : '0098D4';
+    let color = /^[0-9A-F]{6}$/i.test(lg.c) ? lg.c : '34D399';
     if (isFocus) {
       strokeW = (6.2 * scale).toFixed(1);
       if (isWalk) color = NAV_WALK_COLOR;

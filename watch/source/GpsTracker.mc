@@ -2,18 +2,23 @@ import Toybox.Attention;
 import Toybox.Lang;
 import Toybox.Math;
 import Toybox.Position;
+import Toybox.Sensor;
 import Toybox.System;
 import Toybox.WatchUi;
 
-// Battery: outside Navigate (and the live map) the app only asks for one-shot
-// fixes (on start and when a screen needs a fresh position). Screens that follow
-// the walker call hold() in onShow and release() in onHide, which switches to
-// continuous GPS only while at least one of them is visible.
+// Fast multi-GNSS lock + live compass heading:
+// Pre-warms continuous All-Systems GNSS (GPS + GLONASS + Galileo + BeiDou) as
+// soon as the app opens so GPS is already locked by the time you start a route,
+// and cleanly disables GNSS whenever the app goes inactive/stops. Also reads the
+// watch's built-in magnetometer compass so your arrow points the right way even
+// when stopped at an intersection.
 class GpsTracker {
     var hasFix as Boolean = false;
     var lat as Double = 51.5074d;
     var lon as Double = -0.1278d;
     var headingRad as Float = 0.0f;
+    var hasCompass as Boolean = false;
+    var compassDeg as Float = 0.0f;
     var speed as Float = 0.0f;
     var lastFixMs as Number = -1000000;
     var accuracy as Position.Quality = Position.QUALITY_NOT_AVAILABLE;
@@ -28,18 +33,14 @@ class GpsTracker {
     private var _buzzedNear as Boolean = false;
     private var _onUpdateCb as Method? = null;
 
-    // App start / back in the foreground.
+    // App start / back in the foreground: immediately pre-warm multi-GNSS.
     function start() as Void {
         _active = true;
         var info = Position.getInfo();
         if (info != null) {
             applyInfo(info);
         }
-        if (_holds > 0) {
-            enableContinuous();
-        } else {
-            refresh();
-        }
+        enableContinuous();
     }
 
     function stop() as Void {
@@ -47,13 +48,12 @@ class GpsTracker {
         disable();
     }
 
-    // One fresh fix (no-op while a screen holds continuous GPS).
+    // Ensure multi-GNSS is active (no-op if continuous GNSS is already warm).
     function refresh() as Void {
-        if (!_active || _holds > 0) {
+        if (!_active) {
             return;
         }
-        _continuous = false;
-        Position.enableLocationEvents(Position.LOCATION_ONE_SHOT, method(:onPosition));
+        enableContinuous();
     }
 
     function hold() as Void {
@@ -67,9 +67,6 @@ class GpsTracker {
         if (_holds > 0) {
             _holds--;
         }
-        if (_holds == 0 && _continuous) {
-            disable();
-        }
     }
 
     function isContinuous() as Boolean {
@@ -81,12 +78,71 @@ class GpsTracker {
             return;
         }
         _continuous = true;
-        Position.enableLocationEvents(Position.LOCATION_CONTINUOUS, method(:onPosition));
+        var opts = { :acquisitionType => Position.LOCATION_CONTINUOUS } as Dictionary;
+        if (Position has :hasConfigurationSupport) {
+            if ((Position has :CONFIGURATION_GPS_GLONASS_GALILEO_BEIDOU_L1_L5) &&
+                Position.hasConfigurationSupport(Position.CONFIGURATION_GPS_GLONASS_GALILEO_BEIDOU_L1_L5)) {
+                opts[:configuration] = Position.CONFIGURATION_GPS_GLONASS_GALILEO_BEIDOU_L1_L5;
+            } else if ((Position has :CONFIGURATION_GPS_GLONASS_GALILEO_BEIDOU_L1) &&
+                Position.hasConfigurationSupport(Position.CONFIGURATION_GPS_GLONASS_GALILEO_BEIDOU_L1)) {
+                opts[:configuration] = Position.CONFIGURATION_GPS_GLONASS_GALILEO_BEIDOU_L1;
+            } else if ((Position has :CONFIGURATION_GPS_GALILEO) &&
+                Position.hasConfigurationSupport(Position.CONFIGURATION_GPS_GALILEO)) {
+                opts[:configuration] = Position.CONFIGURATION_GPS_GALILEO;
+            } else if ((Position has :CONFIGURATION_GPS_GLONASS) &&
+                Position.hasConfigurationSupport(Position.CONFIGURATION_GPS_GLONASS)) {
+                opts[:configuration] = Position.CONFIGURATION_GPS_GLONASS;
+            }
+        }
+        try {
+            Position.enableLocationEvents(opts, method(:onPosition));
+        } catch (e) {
+            Position.enableLocationEvents(Position.LOCATION_CONTINUOUS, method(:onPosition));
+        }
     }
 
     private function disable() as Void {
         _continuous = false;
         Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
+    }
+
+    // Sample the watch's built-in magnetometer heading (smoothed to avoid jitter).
+    function sampleCompass() as Void {
+        try {
+            var si = Sensor.getInfo();
+            if (si != null && (si has :heading)) {
+                var h = si.heading;
+                if (h != null) {
+                    var deg = (h.toFloat() * 180.0f / Math.PI).toFloat();
+                    while (deg < 0.0f) { deg += 360.0f; }
+                    while (deg >= 360.0f) { deg -= 360.0f; }
+                    if (!hasCompass) {
+                        compassDeg = deg;
+                        hasCompass = true;
+                    } else {
+                        var delta = deg - compassDeg;
+                        while (delta > 180.0f) { delta -= 360.0f; }
+                        while (delta < -180.0f) { delta += 360.0f; }
+                        compassDeg += delta * 0.45f;
+                        while (compassDeg < 0.0f) { compassDeg += 360.0f; }
+                        while (compassDeg >= 360.0f) { compassDeg -= 360.0f; }
+                    }
+                }
+            }
+        } catch (e) {
+        }
+    }
+
+    // Best live facing direction (degrees 0..360): GPS course while briskly walking,
+    // magnetometer compass while slow/stopped at a street corner.
+    function liveHeadingDeg() as Float? {
+        if (speed > 0.9f) {
+            return headingDeg();
+        }
+        if (hasCompass) {
+            return compassDeg;
+        }
+        return (speed > 0.5f) ? headingDeg() : null;
     }
 
     // Rough metres for the fix quality (Position.Info has no metre accuracy).
@@ -151,8 +207,9 @@ class GpsTracker {
         checkProximityAlerts();
         if (_onUpdateCb != null) {
             (_onUpdateCb as Method).invoke();
+        } else {
+            WatchUi.requestUpdate();
         }
-        WatchUi.requestUpdate();
     }
 
     private function applyInfo(info as Position.Info) as Void {

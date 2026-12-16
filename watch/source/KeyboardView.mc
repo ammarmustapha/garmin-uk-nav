@@ -121,12 +121,12 @@ class SearchMenuDelegate extends WatchUi.Menu2InputDelegate {
 
 // Full-screen QWERTY search keyboard with search-as-you-type suggestions.
 class KeyboardView extends WatchUi.View {
-    const C_KEY = 0x1E293B;
-    const C_KEY_FN = 0x334155;
-    const C_KEY_DOWN = 0x0098D4;
-    const C_GO = 0x16A34A;
-    const C_FIELD = 0x0F172A;
-    const C_DIM = 0x94A3B8;
+    const C_KEY = 0x162921;
+    const C_KEY_FN = 0x243B31;
+    const C_KEY_DOWN = 0x10B981;
+    const C_GO = 0x22C55E;
+    const C_FIELD = 0x0D1914;
+    const C_DIM = 0x94A89E;
     const HL_MS = 140;
 
     private var _gps as GpsTracker;
@@ -437,7 +437,7 @@ class KeyboardView extends WatchUi.View {
             // Kind badge: station (TfL red), postcode (blue), place (grey)
             var s = _sugs[i];
             var k = s[2];
-            var badge = k.equals("t") ? 0xDC241F : (k.equals("p") ? 0x0098D4 : 0x64748B);
+            var badge = k.equals("t") ? 0xDC241F : (k.equals("p") ? 0x34D399 : 0x64748B);
             var r = bh / 2 - 6;
             var bx = x0 + bh / 2 + 2;
             var by = y0 + bh / 2;

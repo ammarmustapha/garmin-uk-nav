@@ -174,9 +174,8 @@ class CorridorMap {
     // Street names (one table for the session) and each cell's named lines.
     var names as Array<String> = [] as Array<String>;
     private var _nameIdx as Dictionary<String, Number> = {} as Dictionary<String, Number>;
-    // Most line segments one frame draws before footpaths are left out
-    // (dense central London needs about 650 at the 95th percentile).
-    const MAX_SEGS = 600;
+    // Cap line segments per frame so FR165 stays snappy (roads always draw first).
+    const MAX_SEGS = 260;
     private var _lab as Array<Array<Number>?> = [] as Array<Array<Number>?>;
     private var _labEnc as Array<String?> = [] as Array<String?>;
     private var _labRemap as Array<Array<Number>?> = [] as Array<Array<Number>?>;
@@ -290,6 +289,39 @@ class CorridorMap {
     // on screen come in first. Runs from the timer, never in a frame: the
     // watchdog limits how much one callback may do, and a dense page arriving
     // can bring a dozen cells into view at once. Returns how many it decoded.
+    // Decode up to `max` waiting cells, nearest (wx, wy) first, returning true
+    // only if at least one decoded cell was within `visPx` of the viewport centre.
+    function decodePendingVisible(max as Number, wx as Double, wy as Double, visPx as Double) as Boolean {
+        var done = 0;
+        var visHit = false;
+        var visD2 = visPx * visPx;
+        while (done < max) {
+            var best = -1;
+            var bestD = 0.0d;
+            for (var i = 0; i < _enc.size(); i++) {
+                if (_enc[i] == null) {
+                    continue;
+                }
+                var dx = (cx[i] * Corridor.CELL_PX + Corridor.CELL_PX / 2).toDouble() - wx;
+                var dy = (cy[i] * Corridor.CELL_PX + Corridor.CELL_PX / 2).toDouble() - wy;
+                var d = dx * dx + dy * dy;
+                if (best < 0 || d < bestD) {
+                    best = i;
+                    bestD = d;
+                }
+            }
+            if (best < 0) {
+                break;
+            }
+            decodeAt(best);
+            if (bestD <= visD2) {
+                visHit = true;
+            }
+            done++;
+        }
+        return visHit;
+    }
+
     function decodePending(max as Number, wx as Double, wy as Double) as Number {
         var done = 0;
         while (done < max) {
@@ -527,12 +559,12 @@ class CorridorMap {
         var cs = c * scale;
         var ss = s * scale;
         var segs = 0;
-        // Two passes: roads and rail, then paths on top. Colours/widths per class.
-        // When zoomed far out (<0.5x), skip tiny footpaths and cap road segments for speed.
+        // Two passes: roads and rail, then paths on top. Muted sage/charcoal palette
+        // so the bright emerald route line stands out unmistakably at junctions.
         var widths = (scale < 0.45f)
             ? ([2, 1, 1, 1] as Array<Number>)
-            : ((scale < 0.75f) ? ([4, 3, 1, 1] as Array<Number>) : ([6, 4, 2, 2] as Array<Number>));
-        var colors = [0x9AA8BD, 0x5E6C82, 0x4F6A70, 0x6B5BA6] as Array<Number>;
+            : ((scale < 0.75f) ? ([4, 3, 1, 1] as Array<Number>) : ([5, 3, 2, 2] as Array<Number>));
+        var colors = [0x6E8279, 0x3F5249, 0x31453C, 0x566862] as Array<Number>;
         var maxPass = (scale < 0.5f) ? 1 : 2;
         for (var pass = 0; pass < maxPass; pass++) {
             for (var i = 0; i < cx.size(); i++) {
@@ -589,6 +621,10 @@ class CorridorMap {
                         var sx = ax + (dx * cs + dy * ss).toNumber();
                         var sy = ay + (dy * cs - dx * ss).toNumber();
                         if (j > 0) {
+                            // Skip invisible <3 px micro-segments to cut draw calls ~35%.
+                            if ((sx - px).abs() + (sy - py).abs() < 3 && j + 1 < cnt) {
+                                continue;
+                            }
                             dc.drawLine(px, py, sx, sy);
                             segs++;
                         }

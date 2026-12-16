@@ -150,7 +150,7 @@ class JourneyView extends WatchUi.View {
         }
 
         var leg = _legs[legIndex] as Dictionary;
-        var col = GeoMath.parseHexColor(leg["c"] as String?, 0x0098D4);
+        var col = GeoMath.parseHexColor(leg["c"] as String?, 0x34D399);
         var lineName = (leg["ln"] instanceof String) ? (leg["ln"] as String) : "Leg";
         var mins = GeoMath.isNum(leg["mins"]) ? (leg["mins"] as Numeric).toNumber().toString() + "m" : "";
         var eta = (trip["eta"] instanceof String) ? (trip["eta"] as String) : "";

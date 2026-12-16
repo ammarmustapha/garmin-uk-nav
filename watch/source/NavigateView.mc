@@ -12,15 +12,15 @@ import Toybox.WatchUi;
 // Battery: continuous GPS (gps.hold) and the 1 s timer exist only while this
 // view is visible; both stop in onHide.
 class NavigateView extends WatchUi.View {
-    // Colours (our own palette: navy banner, cyan route, amber warnings)
-    const C_BANNER = 0x0B1324;
-    const C_STRIP = 0x0B1324;
-    const C_ROUTE = 0x22D3EE;
-    const C_ROUTE_CASE = 0x001018;
-    const C_ME = 0x3B82F6;
-    const C_WARN = 0xF59E0B;
+    // Colours (calm emerald & deep forest-slate palette: easy on the eyes day & night)
+    const C_BANNER = 0x0D1914;
+    const C_STRIP = 0x0D1914;
+    const C_ROUTE = 0x34D399;
+    const C_ROUTE_CASE = 0x052E1F;
+    const C_ME = 0x4ADE80;
+    const C_WARN = 0xFBBF24;
     const C_OK = 0x22C55E;
-    const C_DIM = 0x94A3B8;
+    const C_DIM = 0x94A89E;
 
     const NAV_Z = 17;
     const WALK_MPS = 1.3f;
@@ -141,7 +141,7 @@ class NavigateView extends WatchUi.View {
     private var _dispInit as Boolean = false;
     private var _animating as Boolean = false;
     private var _tick as Number = 0;
-    const TICK_MS = 250;
+    const TICK_MS = 500;
     private var _drawHdg as Float = 0.0f;
 
     private var _visible as Boolean = false;
@@ -266,18 +266,19 @@ class NavigateView extends WatchUi.View {
         }
     }
 
-    // 4 Hz: animate the map between fixes while moving; the guidance logic and
-    // a plain redraw run once a second. Nothing is redrawn at 4 Hz when still.
+    // 2 Hz: smooth, low-CPU updates so touch taps stay snappy; guidance logic runs
+    // once a second (every 2nd tick) and off-screen corridor decodes never force redraws.
     function onTick() as Void {
         if (!_visible) {
             return;
         }
         _tick++;
+        _gps.sampleCompass();
         var moved = animate();
-        var decoding = corridor.decodePending(1, _labX, _labY) > 0;
-        if (decoding) {
+        var visDecoded = corridor.decodePendingVisible(1, _labX, _labY, 380.0d);
+        if (visDecoded) {
             moved = true;
-        } else if (_tick % 4 == 2 && _isWalk && _labView && !isPanned() && !_overview && labels.stale(_labX, _labY, _labH, _labKey)) {
+        } else if (_tick % 2 == 1 && _isWalk && _labView && !isPanned() && !_overview && labels.stale(_labX, _labY, _labH, _labKey)) {
             // Street names: chosen here, in their own callback, never in a frame.
             var pt0 = System.getTimer();
             labels.place(labelCandidates(), _labX, _labY, _labH, _ax, _ay, _labKey);
@@ -286,7 +287,7 @@ class NavigateView extends WatchUi.View {
             }
             moved = true;
         }
-        if (_tick % 4 == 0) {
+        if (_tick % 2 == 0) {
             if (isPanned() && System.getTimer() - _panLastMs >= PAN_TIMEOUT_MS) {
                 _panX = 0;
                 _panY = 0;
@@ -658,18 +659,27 @@ class NavigateView extends WatchUi.View {
             sampleDirection(path, xy, gpsHdg);
         }
 
-        // Heading-up frame: follow the route when on it (steadier than GPS course at walking pace).
+        // Heading-up frame: follow the route smoothly when on it, while the walker
+        // arrow tracks live compass / GPS heading so junctions are never ambiguous.
         var moving = _gps.speed > 0.6f;
+        var liveHdg = _gps.liveHeadingDeg();
         if (_perp < 25.0f) {
-            // On the route: snap to it (GPS course at walking pace is noisy).
             _frameHdg = path.bearingAt(_seg);
-            // Walking the wrong way: the arrow shows where he is really heading.
-            _userHdg = (_ta.active && moving) ? gpsHdg : _frameHdg;
-        } else {
-            if (moving) {
-                _frameHdg = gpsHdg;
+            if (liveHdg != null) {
+                _userHdg = liveHdg;
+            } else {
+                _userHdg = (_ta.active && moving) ? gpsHdg : _frameHdg;
             }
-            _userHdg = moving ? gpsHdg : _frameHdg;
+        } else {
+            if (liveHdg != null) {
+                _frameHdg = liveHdg;
+                _userHdg = liveHdg;
+            } else {
+                if (moving) {
+                    _frameHdg = gpsHdg;
+                }
+                _userHdg = moving ? gpsHdg : _frameHdg;
+            }
         }
 
         // Off route: only after a clear distance plus a dwell (NavLogic), so GPS
@@ -1450,13 +1460,13 @@ class NavigateView extends WatchUi.View {
             // Draw flash pill before drawBottomStrip: drawBottomStrip uses dc.setFill()
             // for translucency, which takes precedence over dc.setColor() on subsequent fills.
             if (hasFlash) {
-                drawPill(dc, 7, _w / 2, _noteCy, _flash, Graphics.COLOR_WHITE, 0x1E293B);
+                drawPill(dc, 7, _w / 2, _noteCy, _flash, Graphics.COLOR_WHITE, 0x162921);
             }
             drawBottomStrip(dc);
         } else {
             drawTransit(dc);
             if (hasFlash) {
-                drawPill(dc, 7, _w / 2, (_h * 80) / 100, _flash, Graphics.COLOR_WHITE, 0x1E293B);
+                drawPill(dc, 7, _w / 2, (_h * 80) / 100, _flash, Graphics.COLOR_WHITE, 0x162921);
             }
         }
     }
@@ -1562,7 +1572,7 @@ class NavigateView extends WatchUi.View {
                 pts.add(toScreen(lat, lon, cLat, cLon, hdg, mpp));
             }
             for (var pass = 0; pass < 2; pass++) {
-                dc.setPenWidth(pass == 0 ? 13 : 8);
+                dc.setPenWidth(pass == 0 ? 14 : 9);
                 dc.setColor(pass == 0 ? C_ROUTE_CASE : C_ROUTE, Graphics.COLOR_TRANSPARENT);
                 for (var j = 1; j < pts.size(); j++) {
                     var a0 = pts[j - 1];
@@ -1571,16 +1581,20 @@ class NavigateView extends WatchUi.View {
                 }
             }
             dc.setPenWidth(1);
+            // Directional chevrons along the route so forks & turns are unmistakable.
+            drawRouteChevrons(dc, pts);
 
-            // Next turn marker
+            // Next turn marker (bright target ring)
             var steps = _steps;
             if (steps != null && steps.current < _turns.size()) {
                 var t = _turns[steps.current] as Array;
                 var tp = toScreen((t[0] as Numeric).toDouble(), (t[1] as Numeric).toDouble(), cLat, cLon, hdg, mpp);
-                dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-                dc.fillCircle(tp[0], tp[1], 7);
                 dc.setColor(C_ROUTE_CASE, Graphics.COLOR_TRANSPARENT);
-                dc.fillCircle(tp[0], tp[1], 3);
+                dc.fillCircle(tp[0], tp[1], 10);
+                dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+                dc.fillCircle(tp[0], tp[1], 8);
+                dc.setColor(C_ROUTE, Graphics.COLOR_TRANSPARENT);
+                dc.fillCircle(tp[0], tp[1], 4);
             }
         }
 
@@ -1624,6 +1638,52 @@ class NavigateView extends WatchUi.View {
         if (fix) {
             drawMe(dc, ax, ay, _userHdg - hdg, true);
         }
+    }
+
+    // Small crisp forward chevrons spaced along the visible route line so the
+    // exact road and direction to take are unmistakable at every fork.
+    private function drawRouteChevrons(dc as Graphics.Dc, pts as Array<Array<Number>>) as Void {
+        if (pts.size() < 2) {
+            return;
+        }
+        var acc = 34.0f;
+        var stepPx = 62.0f;
+        var drawn = 0;
+        dc.setColor(C_ROUTE_CASE, Graphics.COLOR_TRANSPARENT);
+        dc.setPenWidth(2);
+        for (var i = 1; i < pts.size() && drawn < 5; i++) {
+            var x0 = pts[i - 1][0];
+            var y0 = pts[i - 1][1];
+            var x1 = pts[i][0];
+            var y1 = pts[i][1];
+            var dx = (x1 - x0).toFloat();
+            var dy = (y1 - y0).toFloat();
+            var segLen = Math.sqrt(dx * dx + dy * dy).toFloat();
+            if (segLen < 8.0f) {
+                continue;
+            }
+            var ux = dx / segLen;
+            var uy = dy / segLen;
+            var pos = acc;
+            while (pos < segLen - 10.0f && drawn < 5) {
+                var cx = x0 + (ux * pos).toNumber();
+                var cy = y0 + (uy * pos).toNumber();
+                if (cx > 16 && cx < _w - 16 && cy > 40 && cy < _stripTop - 10) {
+                    // Chevron pointing forward along (ux, uy)
+                    var bx = cx - (ux * 5.0f).toNumber();
+                    var by = cy - (uy * 5.0f).toNumber();
+                    var px = (-uy * 4.5f).toNumber();
+                    var py = (ux * 4.5f).toNumber();
+                    dc.drawLine(bx + px, by + py, cx, cy);
+                    dc.drawLine(bx - px, by - py, cx, cy);
+                    drawn++;
+                }
+                pos += stepPx;
+            }
+            acc = pos - segLen;
+            if (acc < 12.0f) { acc = 12.0f; }
+        }
+        dc.setPenWidth(1);
     }
 
     // Full Remaining Journey overview: north-up fit of everything left from
@@ -1864,7 +1924,7 @@ class NavigateView extends WatchUi.View {
             if (dir != null && turnName != null && turnName.length() > 0 && !"Station entrance".equals(turnName)) {
                 var t = _turns[cur] as Array;
                 out.add([turnName, Corridor.worldX((t[1] as Numeric).toDouble()), Corridor.worldY((t[0] as Numeric).toDouble()),
-                    dir[0], dir[1], 0x9BEFFB, 2]);
+                    dir[0], dir[1], 0xA7F3D0, 2]);
                 skip.add(turnName);
             }
         }
@@ -2002,6 +2062,12 @@ class NavigateView extends WatchUi.View {
             } else if (NavLogic.mapOffline(_tileFails)) {
                 return ["Map offline", C_DIM];
             }
+        }
+        // Always show the next turn's street name under the distance chip so it's
+        // immediately clear which road to take without hunting for a map label.
+        var nextRoad = labelStreet(cur);
+        if (nextRoad != null && nextRoad.length() > 0) {
+            return ["Onto " + nextRoad, 0xA7F3D0];
         }
         return null;
     }
@@ -2174,7 +2240,7 @@ class NavigateView extends WatchUi.View {
         var solid = true;
         if ((Graphics has :createColor) && (dc has :setFill)) {
             try {
-                dc.setFill(Graphics.createColor(0xD8, 0x0B, 0x13, 0x24));
+                dc.setFill(Graphics.createColor(0xD8, 0x0D, 0x19, 0x14));
                 dc.fillRectangle(0, _stripTop, _w, _h - _stripTop);
                 solid = false;
             } catch (e) {
@@ -2301,7 +2367,7 @@ class NavigateView extends WatchUi.View {
         if (leg == null) {
             return;
         }
-        var col = GeoMath.parseHexColor(leg["c"] as String?, 0x0098D4);
+        var col = GeoMath.parseHexColor(leg["c"] as String?, C_ROUTE);
         var n = _stops.size();
         var dest = (n > 0 && _stops[n - 1] instanceof String) ? (_stops[n - 1] as String) : legTo();
         var dir = (leg["dir"] instanceof String) ? (leg["dir"] as String) : "";

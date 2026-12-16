@@ -136,7 +136,7 @@ class NearbyView extends WatchUi.View {
         for (var i = 0; i < maxRows; i++) {
             var dep = depArr[i] as Dictionary;
             var y = startY + i * rowH;
-            var col = GeoMath.parseHexColor(dep["c"] as String?, 0x0098D4);
+            var col = GeoMath.parseHexColor(dep["c"] as String?, 0x34D399);
 
             // Coloured vertical bar
             dc.setColor(col, Graphics.COLOR_TRANSPARENT);
