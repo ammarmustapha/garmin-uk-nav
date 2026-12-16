@@ -1,3 +1,4 @@
+import Toybox.Application.Storage;
 import Toybox.Attention;
 import Toybox.Lang;
 import Toybox.Math;
@@ -9,10 +10,11 @@ import Toybox.WatchUi;
 // Fast multi-GNSS lock + live compass heading:
 // Pre-warms continuous All-Systems GNSS (GPS + GLONASS + Galileo + BeiDou) as
 // soon as the app opens so GPS is already locked by the time you start a route,
-// and cleanly disables GNSS whenever the app goes inactive/stops. Also reads the
-// watch's built-in magnetometer compass so your arrow points the right way even
-// when stopped at an intersection.
+// caches the last real coordinate in Storage for instant indoor map anchoring,
+// and smoothly reads the built-in magnetometer compass at corners.
 class GpsTracker {
+    const KEY_LAST_FIX = "vektor_last_fix";
+
     var hasFix as Boolean = false;
     var lat as Double = 51.5074d;
     var lon as Double = -0.1278d;
@@ -26,12 +28,27 @@ class GpsTracker {
     private var _active as Boolean = false;
     private var _holds as Number = 0;
     private var _continuous as Boolean = false;
+    private var _lastSaveMs as Number = -1000000;
     private var _targetLat as Double? = null;
     private var _targetLon as Double? = null;
     private var _alertKey as String = "";
     private var _buzzedFar as Boolean = false;
     private var _buzzedNear as Boolean = false;
     private var _onUpdateCb as Method? = null;
+
+    function initialize() {
+        try {
+            var saved = Storage.getValue(KEY_LAST_FIX);
+            if (saved instanceof Array && (saved as Array).size() >= 2) {
+                var a = saved as Array;
+                if (GeoMath.isNum(a[0]) && GeoMath.isNum(a[1])) {
+                    lat = (a[0] as Numeric).toDouble();
+                    lon = (a[1] as Numeric).toDouble();
+                }
+            }
+        } catch (ex) {
+        }
+    }
 
     // App start / back in the foreground: immediately pre-warm multi-GNSS.
     function start() as Void {
@@ -123,7 +140,9 @@ class GpsTracker {
                         var delta = deg - compassDeg;
                         while (delta > 180.0f) { delta -= 360.0f; }
                         while (delta < -180.0f) { delta += 360.0f; }
-                        compassDeg += delta * 0.45f;
+                        // Adaptive smoothing: snappy on real turns (>20 deg), rock-steady when still.
+                        var alpha = (delta > 20.0f || delta < -20.0f) ? 0.58f : 0.28f;
+                        compassDeg += delta * alpha;
                         while (compassDeg < 0.0f) { compassDeg += 360.0f; }
                         while (compassDeg >= 360.0f) { compassDeg -= 360.0f; }
                     }
@@ -222,7 +241,15 @@ class GpsTracker {
             lon = deg[1];
             hasFix = true;
             if (accuracy >= Position.QUALITY_POOR) {
-                lastFixMs = System.getTimer();
+                var now = System.getTimer();
+                lastFixMs = now;
+                if (now - _lastSaveMs >= 60000) {
+                    _lastSaveMs = now;
+                    try {
+                        Storage.setValue(KEY_LAST_FIX, [lat, lon]);
+                    } catch (ex) {
+                    }
+                }
             }
         }
         var sp = info.speed;

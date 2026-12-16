@@ -739,6 +739,35 @@
       color: var(--muted);
       font-weight: 500;
     }
+
+    .quick-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .quick-chip {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .quick-chip:active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .badge.waiting {
+      background: rgba(253, 214, 99, 0.14);
+      color: #fdd663;
+      border-color: rgba(253, 214, 99, 0.35);
+    }
   </style>
 </head>
 <body>
@@ -748,7 +777,7 @@
         <img src="/icon-192.png" alt="Vektor" width="32" height="32" />
         <div>
           <h1>Vektor</h1>
-          <small>Send to Watch • <span id="appVer">v0.4.0</span></small>
+          <small>Send to Watch • <span id="appVer">v0.4.1</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -782,6 +811,11 @@
     <section class="card">
       <div class="card-header">
         <h2 class="card-title">Route Planner</h2>
+        <div class="quick-bar" id="quickBar">
+          <button type="button" class="quick-chip hidden" id="quickHomeBtn">Home</button>
+          <button type="button" class="quick-chip hidden" id="quickWorkBtn">Work</button>
+          <button type="button" class="quick-chip" id="swapBtn" title="Swap From and To">⇅ Swap</button>
+        </div>
       </div>
       <div class="field">
         <label for="fromInput">From</label>
@@ -892,10 +926,13 @@
       let mode = 'transit';
       let routePref = 'classic';
       let currentQueuedId = null;
+      let deliveryTimer = null;
+      let lastPlanMeta = null; // { sig, optId } for instant 200ms Send when already planned
       let lastGps = null;
       let fromPick = null;     // { display: "East Croydon", q: "51.3752,-0.0928" }
       let favToHint = null;    // { value: "East Croydon", q: "51.3752,-0.0928", name: "East Croydon" }
       let favQueryPick = null; // { display: "CR0 2NA", q: "CR0 2NA" }
+      const suggestCache = new Map();
 
       const $ = (id) => document.getElementById(id);
       const statusBar = $('statusBar');
@@ -1032,7 +1069,40 @@
         }
       }
 
-      function renderQueued(queued) {
+      function stopDeliveryWatch() {
+        if (deliveryTimer) {
+          clearInterval(deliveryTimer);
+          deliveryTimer = null;
+        }
+      }
+
+      function watchDelivery(tripId) {
+        stopDeliveryWatch();
+        if (!tripId) return;
+        let tries = 0;
+        deliveryTimer = setInterval(async () => {
+          tries += 1;
+          if (tries > 18 || currentQueuedId !== tripId) {
+            stopDeliveryWatch();
+            return;
+          }
+          try {
+            const p = await apiFetch('/api/queue/poll?_=' + Date.now());
+            if (p && p.id === tripId && p.deliveredAt && p.deliveredAt > 0) {
+              stopDeliveryWatch();
+              const badge = $('queuedBadge');
+              badge.className = 'badge';
+              badge.textContent = '✓ Opened on Watch';
+              showStatus('Opened on watch — Start page is ready!', 'ok');
+              if (navigator.vibrate) {
+                try { navigator.vibrate(25); } catch {}
+              }
+            }
+          } catch {}
+        }, 1400);
+      }
+
+      function renderQueued(queued, watchLive = false) {
         const body = $('queuedBody');
         const badge = $('queuedBadge');
         const actions = $('queuedActions');
@@ -1041,6 +1111,7 @@
         preview.innerHTML = '';
 
         if (!queued) {
+          stopDeliveryWatch();
           currentQueuedId = null;
           body.className = 'queued-meta';
           body.textContent = 'No trip queued yet.';
@@ -1051,6 +1122,17 @@
 
         currentQueuedId = queued.id;
         badge.classList.remove('hidden');
+        if (queued.deliveredAt && queued.deliveredAt > 0) {
+          badge.className = 'badge';
+          badge.textContent = '✓ Opened on Watch';
+        } else if (watchLive) {
+          badge.className = 'badge waiting';
+          badge.textContent = 'Buzzing watch…';
+          watchDelivery(queued.id);
+        } else {
+          badge.className = 'badge';
+          badge.textContent = 'Ready';
+        }
         actions.classList.remove('hidden');
         body.className = 'queued-box';
         body.innerHTML = `
@@ -1177,16 +1259,19 @@
 
           prevBtn.addEventListener('click', () => showTilePreview(opt.id, previewSlot));
           qBtn.addEventListener('click', async () => {
+            qBtn.disabled = true;
             try {
               const res = await apiFetch('/api/queue', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ tripId: opt.id }),
               });
-              renderQueued(res.queued);
-              showStatus(`Sent "${res.queued.to}" to watch.`, 'ok');
+              renderQueued(res.queued, true);
+              showStatus(`Sent "${res.queued.to}" — buzzing watch…`, 'ok');
             } catch (err) {
               showStatus(err.message, 'err');
+            } finally {
+              qBtn.disabled = false;
             }
           });
 
@@ -1220,6 +1305,42 @@
         return { to: raw, toName: '' };
       }
 
+      function planSignature(from, to) {
+        return `${from}|${to}|${mode}|${mode === 'transit' ? routePref : ''}`;
+      }
+
+      $('swapBtn').addEventListener('click', () => {
+        const fVal = $('fromInput').value;
+        const tVal = $('toInput').value;
+        const oldFrom = fromPick;
+        const oldTo = favToHint;
+        $('fromInput').value = tVal;
+        $('toInput').value = fVal;
+        fromPick = oldTo ? { display: oldTo.value, q: oldTo.q } : null;
+        favToHint = oldFrom ? { value: oldFrom.display, q: oldFrom.q, name: oldFrom.display } : null;
+        lastPlanMeta = null;
+      });
+
+      $('quickHomeBtn').addEventListener('click', () => {
+        const h = placesState.home;
+        if (!h) return;
+        const display = h.n;
+        $('toInput').value = display;
+        favToHint = { value: display, q: `${h.lat},${h.lon}`, name: display };
+        lastPlanMeta = null;
+        showStatus(`Destination set to Home (${display}).`, 'ok');
+      });
+
+      $('quickWorkBtn').addEventListener('click', () => {
+        const w = placesState.work;
+        if (!w) return;
+        const display = w.n;
+        $('toInput').value = display;
+        favToHint = { value: display, q: `${w.lat},${w.lon}`, name: display };
+        lastPlanMeta = null;
+        showStatus(`Destination set to Work (${display}).`, 'ok');
+      });
+
       $('planBtn').addEventListener('click', async () => {
         const { from, fromName } = resolveFromInput();
         const { to, toName } = resolveToInput();
@@ -1227,6 +1348,7 @@
           showStatus('Enter both From and To locations.', 'err');
           return;
         }
+        $('planBtn').disabled = true;
         showStatus('Planning route…');
         try {
           const qs = new URLSearchParams({ from, to, mode });
@@ -1236,10 +1358,15 @@
           const nearCoord = getNearCoord();
           if (nearCoord) qs.set('near', nearCoord);
           const plan = await apiFetch('/api/plan?' + qs.toString());
+          lastPlanMeta = plan && plan.opts && plan.opts[0]
+            ? { sig: planSignature(from, to), optId: plan.opts[0].id }
+            : null;
           clearStatus();
           renderOptions(plan);
         } catch (err) {
           showStatus(err.message, 'err');
+        } finally {
+          $('planBtn').disabled = false;
         }
       });
 
@@ -1250,8 +1377,22 @@
           showStatus('Enter both From and To locations.', 'err');
           return;
         }
-        showStatus('Planning & sending to watch…');
+        $('sendBtn').disabled = true;
         try {
+          const sig = planSignature(from, to);
+          // Instant 200ms fast-path if this exact route was already planned!
+          if (lastPlanMeta && lastPlanMeta.sig === sig && lastPlanMeta.optId) {
+            showStatus('Sending to watch…');
+            const res = await apiFetch('/api/queue', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ tripId: lastPlanMeta.optId }),
+            });
+            renderQueued(res.queued, true);
+            showStatus(`Sent "${res.queued.to}" — buzzing watch…`, 'ok');
+            return;
+          }
+          showStatus('Planning & sending to watch…');
           const payload = { from, to, mode };
           if (mode === 'transit') payload.pref = routePref;
           if (fromName) payload.fromName = fromName;
@@ -1263,11 +1404,16 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
-          renderQueued(res.queued);
+          if (res.plan && res.plan.opts && res.plan.opts[0]) {
+            lastPlanMeta = { sig, optId: res.plan.opts[0].id };
+          }
+          renderQueued(res.queued, true);
           if (res.plan) renderOptions(res.plan);
-          showStatus(`Queued "${res.queued.to}" for Garmin watch.`, 'ok');
+          showStatus(`Sent "${res.queued.to}" — buzzing watch…`, 'ok');
         } catch (err) {
           showStatus(err.message, 'err');
+        } finally {
+          $('sendBtn').disabled = false;
         }
       });
 
@@ -1333,6 +1479,8 @@
       function renderPlaces(home, work) {
         placesState.home = home;
         placesState.work = work;
+        $('quickHomeBtn').classList.toggle('hidden', !home);
+        $('quickWorkBtn').classList.toggle('hidden', !work);
         const list = $('placeList');
         list.innerHTML = '';
         [['home', 'Home', home], ['work', 'Work', work]].forEach(([slot, label, p]) => {
@@ -1631,10 +1779,34 @@
           const mySeq = ++seq;
           const key = (localStorage.getItem(KEY_STORAGE) || '').trim();
           if (!key) return;
+          const nearCoord = getNearCoord();
+          const cKey = `${raw.toLowerCase()}|${nearCoord || ''}`;
+          const cached = suggestCache.get(cKey);
+          if (cached && cached.exp > Date.now()) {
+            if (document.activeElement === input) render(cached.items);
+            return;
+          }
+          // Show instant local Home/Work/Favourites matches with 0ms latency while network runs
+          const ql = raw.toLowerCase();
+          const localHits = [];
+          if (placesState.home && ('home'.includes(ql) || placesState.home.n.toLowerCase().includes(ql))) {
+            localHits.push({ l: `Home — ${placesState.home.n}`, full: placesState.home.n, q: `${placesState.home.lat},${placesState.home.lon}`, k: 'o', sub: 'Saved Home' });
+          }
+          if (placesState.work && ('work'.includes(ql) || placesState.work.n.toLowerCase().includes(ql))) {
+            localHits.push({ l: `Work — ${placesState.work.n}`, full: placesState.work.n, q: `${placesState.work.lat},${placesState.work.lon}`, k: 'o', sub: 'Saved Work' });
+          }
+          (placesState.favs || []).forEach((f) => {
+            if (f.n.toLowerCase().includes(ql)) {
+              localHits.push({ l: f.n, full: f.n, q: `${f.lat},${f.lon}`, k: 'o', sub: 'Saved Favourite' });
+            }
+          });
+          if (localHits.length && document.activeElement === input) {
+            render(localHits);
+          }
+
           controller = new AbortController();
           try {
             const qs = new URLSearchParams({ q: raw, scope: 'web' });
-            const nearCoord = getNearCoord();
             if (nearCoord) qs.set('near', nearCoord);
             const res = await fetch('/api/suggest?' + qs.toString(), {
               headers: authHeaders(),
@@ -1643,8 +1815,12 @@
             if (!res.ok || mySeq !== seq) return;
             const data = await res.json();
             if (mySeq !== seq) return;
+            const netItems = Array.isArray(data.s) ? data.s : [];
+            const merged = [...localHits, ...netItems.filter((x) => !localHits.some((h) => h.q === x.q))];
+            if (suggestCache.size > 80) suggestCache.clear();
+            suggestCache.set(cKey, { exp: Date.now() + 300000, items: merged });
             if (document.activeElement !== input) return;
-            render(Array.isArray(data.s) ? data.s : []);
+            render(merged);
           } catch {
             // Aborted or offline — stay quiet while typing.
           }
@@ -1658,7 +1834,7 @@
             close();
             return;
           }
-          timer = setTimeout(() => fetchSuggestions(raw), 240);
+          timer = setTimeout(() => fetchSuggestions(raw), 120);
         });
 
         input.addEventListener('focus', () => {
@@ -1927,14 +2103,27 @@
         }).catch(() => {});
       }
 
-      // Passively cache GPS if permission is already granted so searches sort closest-first automatically.
+      // Passively cache GPS (and pre-fill From if empty) when permission is already granted.
       if (navigator.geolocation && navigator.permissions && navigator.permissions.query) {
         navigator.permissions.query({ name: 'geolocation' }).then((p) => {
           if (p.state === 'granted') {
             navigator.geolocation.getCurrentPosition(
-              (pos) => {
+              async (pos) => {
+                const lat = pos.coords.latitude.toFixed(5);
+                const lon = pos.coords.longitude.toFixed(5);
                 if (!lastGps) {
-                  lastGps = `${pos.coords.latitude.toFixed(5)},${pos.coords.longitude.toFixed(5)}`;
+                  lastGps = `${lat},${lon}`;
+                }
+                if (!$('fromInput').value.trim()) {
+                  $('fromInput').value = 'Current location';
+                  fromPick = { display: 'Current location', q: lastGps };
+                  try {
+                    const rev = await apiFetch(`/api/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`);
+                    if (rev && rev.label && $('fromInput').value === 'Current location') {
+                      $('fromInput').value = rev.label;
+                      fromPick = { display: rev.label, q: lastGps };
+                    }
+                  } catch {}
                 }
               },
               () => {},

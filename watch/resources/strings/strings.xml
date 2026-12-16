@@ -1,7 +1,7 @@
 <strings>
     <string id="AppName">Vektor</string>
     <!-- Bumped by release.sh together with the manifest version. -->
-    <string id="AppVersion">0.4.2</string>
+    <string id="AppVersion">0.4.3</string>
     <string id="ApiTokenTitle">Access key</string>
     <string id="ApiTokenPrompt">Paste the Vektor access key</string>
     <string id="BaseUrlTitle">Server URL (optional)</string>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vektor-shell-v13';
+const CACHE_NAME = 'vektor-shell-v14';
 const SHELL_ASSETS = ['/', '/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {

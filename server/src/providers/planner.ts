@@ -14,7 +14,7 @@ import type {
   StoredTrip,
   TripLeg,
 } from '../types.js';
-import { geocodeUK } from './geocode.js';
+import { geocodeUK, reverseGeocodeUK } from './geocode.js';
 import { planGoogleRoutes } from './google.js';
 import { planOsrmRoute } from './osrm.js';
 import { planTflJourney, type PlannedRouteCandidate } from './tfl.js';
@@ -129,15 +129,29 @@ export async function planUkJourney(
 
   const fromCoord: Coord = [fromPlace.lat, fromPlace.lon];
   const toCoord: Coord = [toPlace.lat, toPlace.lon];
-  const fromName = (deps.fromName ?? '').trim().slice(0, 40);
-  const fromLabel =
-    fromName && parseLatLon(fromRaw)
-      ? fromName
-      : fromPlace.label === `${fromPlace.lat}, ${fromPlace.lon}`
+  const looksLikeCoords = (s: string) => Boolean(parseLatLon(s));
+  const rawFromName = (deps.fromName ?? '').trim().slice(0, 40);
+  const rawToName = (deps.toName ?? '').trim().slice(0, 40);
+
+  let fromLabel =
+    rawFromName && !looksLikeCoords(rawFromName) && parseLatLon(fromRaw)
+      ? rawFromName
+      : looksLikeCoords(fromPlace.label)
         ? 'Current location'
         : fromPlace.label;
-  const toName = (deps.toName ?? '').trim().slice(0, 40);
-  const toLabel = toName && parseLatLon(toRaw) ? toName : toPlace.label;
+  let toLabel =
+    rawToName && !looksLikeCoords(rawToName) && parseLatLon(toRaw)
+      ? rawToName
+      : toPlace.label;
+
+  // If destination is raw coordinates (no readable name), reverse-geocode it in
+  // parallel with routing so the watch NEVER displays ugly "51.37747,-0.08565".
+  const toRevPromise = looksLikeCoords(toLabel)
+    ? Promise.race([
+        reverseGeocodeUK(toCoord[0], toCoord[1], fetchImpl).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 900)),
+      ])
+    : Promise.resolve(null);
 
   let candidates: PlannedRouteCandidate[] = [];
 
@@ -192,12 +206,19 @@ export async function planUkJourney(
 
   if (candidates.length === 0) return null;
 
+  const toRev = await toRevPromise;
+  if (toRev && toRev.label && !looksLikeCoords(toRev.label)) {
+    toLabel = toRev.label.slice(0, 40);
+  }
+
   const opts: PlanOption[] = [];
   let primarySummary: QueuedTripSummary | null = null;
   const nowSec = Math.floor(Date.now() / 1000);
+  const savePromises: Array<Promise<void>> = [];
 
   for (const cand of candidates.slice(0, 3)) {
     const id = `trp_${crypto.randomBytes(4).toString('hex')}`;
+    const cleanTo = looksLikeCoords(cand.to) ? toLabel : cand.to;
     const rawAllPts: Coord[] = [];
     for (const lg of cand.legGeos) {
       rawAllPts.push(...lg.poly);
@@ -211,7 +232,7 @@ export async function planUkJourney(
       trip: {
         id,
         from: cand.from,
-        to: cand.to,
+        to: cleanTo,
         mins: cand.mins,
         eta: cand.eta,
         dep: cand.dep,
@@ -224,7 +245,7 @@ export async function planUkJourney(
       summary,
     };
 
-    await deps.store.saveTrip(id, stored);
+    savePromises.push(deps.store.saveTrip(id, stored));
 
     opts.push({
       id,
@@ -240,7 +261,7 @@ export async function planUkJourney(
     if (!primarySummary) {
       primarySummary = {
         id,
-        to: cand.to,
+        to: cleanTo,
         mins: cand.mins,
         eta: cand.eta,
         sum: summary,
@@ -248,6 +269,8 @@ export async function planUkJourney(
       };
     }
   }
+
+  await Promise.all(savePromises);
 
   const plan = enforcePlanBudget({
     from: fromLabel,

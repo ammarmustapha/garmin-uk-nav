@@ -141,7 +141,6 @@ class HomeView extends WatchUi.View {
             _hasCache = true;
             _status = "Ready";
             saveCache();
-            getUkNavApp().seedQueue(_queued);
         } else {
             _status = ApiClient.describeError(code);
         }

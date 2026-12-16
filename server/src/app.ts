@@ -152,9 +152,53 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
   // Fail-closed auth middleware for all /api/* routes (exempts /api/health, allows HMAC on /api/map-tile)
   app.use('/api/*', createAuthMiddleware(config.watchApiToken));
 
+  const NO_STORE = {
+    'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+    Pragma: 'no-cache',
+  } as const;
+
+  const reverseCache = new Map<string, { exp: number; val: NonNullable<Awaited<ReturnType<typeof reverseGeocodeUK>>> }>();
+
+  async function buildWatchTripPayload(
+    id: string,
+    stored: NonNullable<Awaited<ReturnType<typeof store.getTrip>>>,
+    w: number,
+    h: number,
+    colors: number,
+  ) {
+    const tiles = buildTripTileDescriptors(
+      id,
+      stored,
+      w,
+      h,
+      colors,
+      config.watchApiToken,
+    );
+
+    // Stop coordinates let the watch count stops from GPS on the train (capped at 800ms so TfL never stalls Start).
+    try {
+      const updated = await Promise.race([
+        resolveStopCoords(stored, config.tflAppKey, fetchImpl),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 800)),
+      ]);
+      if (updated) {
+        await store.saveTrip(id, stored).catch(() => {});
+      }
+    } catch {
+      // Timetable-only stop counting
+    }
+
+    const nt = signNavTile(config.watchApiToken, id);
+    return enforceTripBudget({
+      ...withNavGeometry(stored.trip, stored),
+      tiles,
+      ...(nt ? { nt } : {}),
+    });
+  }
+
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'vektor', version: '0.4.0', storage: store.backend });
+    return c.json({ ok: true, service: 'vektor', version: '0.4.1', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -173,7 +217,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
         await store.clearQueuedTrip().catch(() => {});
       }
     }
-    return c.json(enforceHomeBudget({ favs, queued, home, work }));
+    return c.json(enforceHomeBudget({ favs, queued, home, work }), 200, NO_STORE);
   });
 
   // --- Nearby stops & live departures (Budget <= 6 KB) ---
@@ -254,10 +298,18 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
       return c.json({ err: 'invalid_coords' }, 400);
     }
+    const cacheKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
+    const now = Date.now();
+    const hit = reverseCache.get(cacheKey);
+    if (hit && hit.exp > now) {
+      return c.json(hit.val);
+    }
     const rev = await reverseGeocodeUK(lat, lon, fetchImpl);
     if (!rev) {
       return c.json({ err: 'reverse_failed' }, 404);
     }
+    if (reverseCache.size > 200) reverseCache.clear();
+    reverseCache.set(cacheKey, { exp: now + 60_000, val: rev });
     return c.json(rev);
   });
 
@@ -273,32 +325,8 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     const h = clampTileSize(Number.parseInt(c.req.query('h') ?? '454', 10), 454);
     const colors = clampTileColors(Number.parseInt(c.req.query('colors') ?? '64', 10), 64);
 
-    const tiles = buildTripTileDescriptors(
-      id,
-      stored,
-      w,
-      h,
-      colors,
-      config.watchApiToken,
-    );
-
-    // Stop coordinates let the watch count stops from GPS on the train (once per trip).
-    try {
-      if (await resolveStopCoords(stored, config.tflAppKey, fetchImpl)) {
-        await store.saveTrip(id, stored);
-      }
-    } catch {
-      // Timetable-only stop counting
-    }
-
-    const nt = signNavTile(config.watchApiToken, id);
-    const payload = enforceTripBudget({
-      ...withNavGeometry(stored.trip, stored),
-      tiles,
-      ...(nt ? { nt } : {}),
-    });
-
-    return c.json(payload);
+    const payload = await buildWatchTripPayload(id, stored, w, h, colors);
+    return c.json(payload, 200, NO_STORE);
   });
 
   // --- Dark-mode composited PNG map tile (Budget <= 35 KB) ---
@@ -598,14 +626,61 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     return c.json({ ok: true, queued: result.primarySummary, plan: result.plan });
   });
 
-  // Ultra-lightweight queue check (~35 bytes) so the watch detects "Send to Watch"
-  // within seconds, buzzes, and opens straight to the Start page.
+  // Ultra-lightweight single-round-trip queue check:
+  //   Watch client (?seen=<id>&at=<sec>&w=&h=&colors=):
+  //     - Returns {"n":0} (7 bytes!) when unchanged -> near-zero BLE overhead at 1.2s polling.
+  //     - Returns {"n":1,"id":...,"at":...,"age":...,"trip":{...}} inline when a new route arrives
+  //       so the watch buzzes and opens the Start page in ONE round-trip (no loading screen!).
+  //   Phone client (no `seen` param):
+  //     - Returns { id, at, deliveredAt } so the phone shows live "Opened on Watch" confirmation.
   app.get('/api/queue/poll', async (c) => {
     const q = await store.getQueuedTrip();
-    if (!q) {
-      return c.json({ id: null, at: 0 });
+    const seen = c.req.query('seen');
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    if (seen === undefined) {
+      if (!q) {
+        return c.json({ id: null, at: 0, deliveredAt: 0 }, 200, NO_STORE);
+      }
+      return c.json(
+        { id: q.id, at: q.at, deliveredAt: q.deliveredAt ?? 0 },
+        200,
+        NO_STORE,
+      );
     }
-    return c.json({ id: q.id, at: q.at });
+
+    const seenAt = Number.parseInt(c.req.query('at') ?? '0', 10) || 0;
+    if (!q || (q.id === seen && (seenAt === 0 || q.at === seenAt))) {
+      return c.json({ n: 0 }, 200, NO_STORE);
+    }
+
+    const stored = await store.getTrip(q.id);
+    if (!stored) {
+      await store.clearQueuedTrip().catch(() => {});
+      return c.json({ n: 0 }, 200, NO_STORE);
+    }
+
+    const w = clampTileSize(Number.parseInt(c.req.query('w') ?? '390', 10), 390);
+    const h = clampTileSize(Number.parseInt(c.req.query('h') ?? '390', 10), 390);
+    const colors = clampTileColors(Number.parseInt(c.req.query('colors') ?? '64', 10), 64);
+    const trip = await buildWatchTripPayload(q.id, stored, w, h, colors);
+
+    // Record watch receipt so the phone webapp shows live "Opened on Watch" confirmation.
+    if (!q.deliveredAt) {
+      await store.setQueuedTrip({ ...q, deliveredAt: nowSec }).catch(() => {});
+    }
+
+    return c.json(
+      {
+        n: 1,
+        id: q.id,
+        at: q.at,
+        age: Math.max(0, nowSec - q.at),
+        trip,
+      },
+      200,
+      NO_STORE,
+    );
   });
 
   app.delete('/api/queue', async (c) => {

@@ -39,17 +39,31 @@ module ApiClient {
         );
     }
 
-    // Ultra-lightweight (~35 byte) check for newly sent phone routes.
+    // Single-round-trip queue check: returns {"n":0} (7 bytes!) when idle, or
+    // {"n":1,"id":...,"at":...,"trip":{...}} inline when a new route arrives.
+    // Includes a cache-buster timestamp so Garmin Connect Mobile never caches GETs.
     function pollQueue(
+        seenId as String,
+        seenAt as Number,
         cb as Method(code as Number, data as Dictionary or String or Null) as Void
     ) as Void {
         var url = Config.getBaseUrl() + "/api/queue/poll";
+        var params = {
+            "seen" => seenId,
+            "at" => seenAt.toString(),
+            "w" => Config.getScreenWidth().toString(),
+            "h" => Config.getScreenHeight().toString(),
+            "colors" => Config.getPreferredColors().toString(),
+            "_" => System.getTimer().toString()
+        };
+        var headers = buildHeaders();
+        headers["Cache-Control"] = "no-cache";
         Communications.makeWebRequest(
             url,
-            {},
+            params,
             {
                 :method => Communications.HTTP_REQUEST_METHOD_GET,
-                :headers => buildHeaders(),
+                :headers => headers,
                 :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
             },
             cb

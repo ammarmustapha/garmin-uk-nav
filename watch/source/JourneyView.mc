@@ -1,3 +1,4 @@
+import Toybox.Attention;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Position;
@@ -25,7 +26,9 @@ class JourneyView extends WatchUi.View {
     }
 
     function onShow() as Void {
-        getUkNavApp().setInJourney(true);
+        var app = getUkNavApp();
+        app.setInJourney(true);
+        app.prefetchCorridor(trip);
         _mq.start();
         syncWaypointForCurrentLeg();
         WatchUi.requestUpdate();
@@ -62,6 +65,12 @@ class JourneyView extends WatchUi.View {
     }
 
     function startNavigate() as Void {
+        try {
+            if (Attention has :vibrate) {
+                Attention.vibrate([new Attention.VibeProfile(45, 25)]);
+            }
+        } catch (ex) {
+        }
         var nv = new NavigateView(trip, gps, legIndex);
         WatchUi.pushView(nv, new NavigateDelegate(nv), WatchUi.SLIDE_LEFT);
     }

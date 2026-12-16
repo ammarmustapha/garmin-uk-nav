@@ -32,6 +32,8 @@ export interface QueuedTripSummary {
   eta: string;
   sum: string;
   at: number;
+  /** Unix timestamp (seconds) when the watch actually pulled this queued trip. */
+  deliveredAt?: number;
 }
 
 export interface HomeResponse {

@@ -291,6 +291,10 @@ class NavigateView extends WatchUi.View {
             }
             moved = true;
         }
+        if (_tick % 8 == 0) {
+            // Check for brand-new routes sent from the phone every 4s using zero extra timers.
+            getUkNavApp().maybePollQueue();
+        }
         if (_tick % 2 == 0) {
             if (isPanned() && System.getTimer() - _panLastMs >= PAN_TIMEOUT_MS) {
                 _panX = 0;
@@ -941,6 +945,15 @@ class NavigateView extends WatchUi.View {
         return "1x";
     }
 
+    private function tapBuzz() as Void {
+        try {
+            if (Attention has :vibrate) {
+                Attention.vibrate([new Attention.VibeProfile(40, 20)]);
+            }
+        } catch (ex) {
+        }
+    }
+
     function toggleOverview() as Void {
         if (!canPan()) {
             return;
@@ -949,6 +962,7 @@ class NavigateView extends WatchUi.View {
             recenter();
             return;
         }
+        tapBuzz();
         _overview = true;
         _panX = 0;
         _panY = 0;
@@ -963,6 +977,7 @@ class NavigateView extends WatchUi.View {
         }
         if (_overview) {
             if (delta > 0) {
+                tapBuzz();
                 _overview = false;
                 _zoomIdx = 1;
                 _panX = 0;
@@ -978,6 +993,7 @@ class NavigateView extends WatchUi.View {
         if (next == _zoomIdx) {
             return;
         }
+        tapBuzz();
         var oldScale = _zoomLevels[_zoomIdx];
         var newScale = _zoomLevels[next];
         var ratio = newScale / oldScale;
@@ -1076,6 +1092,7 @@ class NavigateView extends WatchUi.View {
         if (!isOffCenter()) {
             return;
         }
+        tapBuzz();
         _overview = false;
         _panX = 0;
         _panY = 0;
@@ -1220,6 +1237,22 @@ class NavigateView extends WatchUi.View {
 
     private function startCorridor() as Void {
         if (corState == COR_READY || _corInFlight || _tripId == null) {
+            return;
+        }
+        // Consume streets pre-fetched while the user was on the Start page (Frame-1 street map!)
+        var pre = getUkNavApp().takePrefetchedCorridor(_tripId);
+        if (pre != null) {
+            var added = corridor.addPage(pre);
+            _corPages = 1;
+            if (pre["more"] == 1 && added > 0 && !corridor.isFull()) {
+                corState = COR_LOADING;
+                fetchCorridorPage(null);
+            } else if (corridor.size() > 0) {
+                corState = COR_READY;
+                if (!_tileStatic) {
+                    _tile = null;
+                }
+            }
             return;
         }
         corState = COR_LOADING;
