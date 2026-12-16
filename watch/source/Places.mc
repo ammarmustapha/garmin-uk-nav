@@ -139,7 +139,7 @@ class PlaceSaveView extends WatchUi.View {
         dc.clear();
         var t = Places.title(_ctx.slot);
         var failed = _error.length() > 0;
-        dc.setColor(failed ? 0xF59E0B : 0x34D399, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(failed ? 0xFDD663 : Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         var head = failed ? "Couldn't save " + t : ((_query == null) ? ("Clearing " + t) : ("Saving " + t));
         dc.drawText(w / 2, (h * 28) / 100, Graphics.FONT_SMALL, head, Graphics.TEXT_JUSTIFY_CENTER);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);

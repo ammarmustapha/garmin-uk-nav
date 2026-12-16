@@ -3,23 +3,24 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0A120E" />
-  <title>UK Nav • Send to Watch</title>
+  <meta name="theme-color" content="#13161B" />
+  <title>Vektor</title>
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <style>
     :root {
-      --bg: #0a120e;
-      --surface: #111d17;
-      --surface-2: #172720;
-      --border: #243b31;
-      --text: #eef6f1;
-      --muted: #93aba0;
-      --accent: #34d399;
-      --accent-ink: #052014;
-      --green: #22c55e;
-      --danger: #f43f5e;
-      --amber: #f59e0b;
+      --bg: #13161b;
+      --surface: #1c2128;
+      --surface-2: #252b34;
+      --border: #2f3744;
+      --text: #f1f3f4;
+      --muted: #9aa0a6;
+      --accent: #2fd38f;
+      --accent-ink: #0c1713;
+      --green: #2fd38f;
+      --danger: #f28b82;
+      --amber: #fdd663;
       --radius: 14px;
     }
 
@@ -247,7 +248,7 @@
     }
 
     .slot-option input:checked + label {
-      background: rgba(52, 211, 153, 0.16);
+      background: rgba(47, 211, 143, 0.12);
       border-color: var(--accent);
       color: var(--accent);
     }
@@ -336,7 +337,7 @@
 
     .suggest-item:hover,
     .suggest-item.active {
-      background: rgba(52, 211, 153, 0.16);
+      background: rgba(47, 211, 143, 0.12);
     }
 
     .suggest-label {
@@ -362,7 +363,7 @@
 
     .suggest-kind.k-t {
       color: var(--accent);
-      border-color: rgba(52, 211, 153, 0.35);
+      border-color: rgba(47, 211, 143, 0.28);
     }
 
     .suggest-kind.k-p {
@@ -388,7 +389,7 @@
     }
 
     .mode-btn.active {
-      background: rgba(52, 211, 153, 0.16);
+      background: rgba(47, 211, 143, 0.12);
       border-color: var(--accent);
       color: var(--accent);
     }
@@ -517,9 +518,9 @@
       font-weight: 700;
       padding: 2px 7px;
       border-radius: 999px;
-      background: rgba(52, 211, 153, 0.16);
+      background: rgba(47, 211, 143, 0.12);
       color: var(--accent);
-      border: 1px solid rgba(52, 211, 153, 0.35);
+      border: 1px solid rgba(47, 211, 143, 0.28);
     }
 
     .opt-tag.tag-direct {
@@ -744,10 +745,10 @@
   <main class="app">
     <header>
       <div class="brand">
-        <img src="/icon.svg" alt="" width="30" height="30" />
+        <img src="/icon-192.png" alt="Vektor" width="32" height="32" />
         <div>
-          <h1>Garmin UK Nav</h1>
-          <small>Send to Watch • <span id="appVer">v0.3.12</span></small>
+          <h1>Vektor</h1>
+          <small>Send to Watch • <span id="appVer">v0.4.0</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>

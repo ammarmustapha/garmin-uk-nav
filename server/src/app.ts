@@ -67,6 +67,20 @@ export function splitPlaces(all: Favourite[]): { home: Favourite | null; work: F
   };
 }
 
+function readPublicBinary(filename: string): Uint8Array | null {
+  const candidates = [
+    path.join(PUBLIC_DIR, filename),
+    path.join(process.cwd(), 'public', filename),
+    path.join(process.cwd(), 'server', 'public', filename),
+  ];
+  for (const fullPath of candidates) {
+    if (fs.existsSync(fullPath)) {
+      return new Uint8Array(fs.readFileSync(fullPath));
+    }
+  }
+  return null;
+}
+
 function readPublicFile(filename: string): string {
   const candidates = [
     path.join(PUBLIC_DIR, filename),
@@ -140,7 +154,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'garmin-uk-nav', version: '0.3.12', storage: store.backend });
+    return c.json({ ok: true, service: 'vektor', version: '0.4.0', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -584,6 +598,16 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     return c.json({ ok: true, queued: result.primarySummary, plan: result.plan });
   });
 
+  // Ultra-lightweight queue check (~35 bytes) so the watch detects "Send to Watch"
+  // within seconds, buzzes, and opens straight to the Start page.
+  app.get('/api/queue/poll', async (c) => {
+    const q = await store.getQueuedTrip();
+    if (!q) {
+      return c.json({ id: null, at: 0 });
+    }
+    return c.json({ id: q.id, at: q.at });
+  });
+
   app.delete('/api/queue', async (c) => {
     await store.clearQueuedTrip();
     return c.json({ ok: true });
@@ -622,6 +646,17 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
       'Cache-Control': 'public, max-age=86400',
     });
   });
+
+  for (const png of ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png']) {
+    app.get(`/${png}`, (c) => {
+      const bin = readPublicBinary(png);
+      if (!bin) return c.text('Not found', 404);
+      return c.body(new Uint8Array(bin), 200, {
+        'Content-Type': 'image/png',
+        'Cache-Control': 'public, max-age=86400',
+      });
+    });
+  }
 
   return { app, config, store };
 }

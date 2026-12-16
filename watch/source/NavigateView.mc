@@ -12,15 +12,17 @@ import Toybox.WatchUi;
 // Battery: continuous GPS (gps.hold) and the 1 s timer exist only while this
 // view is visible; both stop in onHide.
 class NavigateView extends WatchUi.View {
-    // Colours (calm emerald & deep forest-slate palette: easy on the eyes day & night)
-    const C_BANNER = 0x0D1914;
-    const C_STRIP = 0x0D1914;
-    const C_ROUTE = 0x34D399;
-    const C_ROUTE_CASE = 0x052E1F;
-    const C_ME = 0x4ADE80;
-    const C_WARN = 0xFBBF24;
-    const C_OK = 0x22C55E;
-    const C_DIM = 0x94A89E;
+    // Colours (Google Maps dark mode: neutral charcoal/slate UI + minimal Vektor green accent)
+    const C_GROUND = 0x12161C;
+    const C_BANNER = 0x1C2128;
+    const C_STRIP = 0x1C2128;
+    const C_BORDER = 0x3C4554;
+    const C_ROUTE = 0x2FD38F;
+    const C_ROUTE_CASE = 0x0A261C;
+    const C_ME = 0x2FD38F;
+    const C_WARN = 0xFDD663;
+    const C_OK = 0x2FD38F;
+    const C_DIM = 0x9AA0A6;
 
     const NAV_Z = 17;
     const WALK_MPS = 1.3f;
@@ -226,6 +228,7 @@ class NavigateView extends WatchUi.View {
     function onShow() as Void {
         _visible = true;
         _mq.start();
+        getUkNavApp().pauseQueuePoll();
         // Navigate does its own alerts; silence the journey screen's waypoint buzz.
         _gps.setNextWaypoint("", null, null);
         _gps.setListener(method(:onGps));
@@ -243,6 +246,7 @@ class NavigateView extends WatchUi.View {
     function onHide() as Void {
         _visible = false;
         _mq.stop();
+        getUkNavApp().resumeQueuePoll();
         var t = _timer;
         if (t != null) {
             t.stop();
@@ -1441,7 +1445,8 @@ class NavigateView extends WatchUi.View {
     }
 
     private function onUpdateInner(dc as Graphics.Dc) as Void {
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
+        var bg = (_isWalk && !_arrived && _legs.size() > 0) ? C_GROUND : Graphics.COLOR_BLACK;
+        dc.setColor(bg, bg);
         dc.clear();
         if (_legs.size() == 0) {
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
@@ -1457,16 +1462,14 @@ class NavigateView extends WatchUi.View {
             drawWalkMap(dc);
             drawZoomControls(dc);
             drawWalkBanner(dc);
-            // Draw flash pill before drawBottomStrip: drawBottomStrip uses dc.setFill()
-            // for translucency, which takes precedence over dc.setColor() on subsequent fills.
             if (hasFlash) {
-                drawPill(dc, 7, _w / 2, _noteCy, _flash, Graphics.COLOR_WHITE, 0x162921);
+                drawPill(dc, 7, _w / 2, _noteCy, _flash, Graphics.COLOR_WHITE, 0x252B34);
             }
             drawBottomStrip(dc);
         } else {
             drawTransit(dc);
             if (hasFlash) {
-                drawPill(dc, 7, _w / 2, (_h * 80) / 100, _flash, Graphics.COLOR_WHITE, 0x162921);
+                drawPill(dc, 7, _w / 2, (_h * 80) / 100, _flash, Graphics.COLOR_WHITE, 0x252B34);
             }
         }
     }
@@ -1577,6 +1580,10 @@ class NavigateView extends WatchUi.View {
                 for (var j = 1; j < pts.size(); j++) {
                     var a0 = pts[j - 1];
                     var q = pts[j];
+                    if ((a0[0] < -24 && q[0] < -24) || (a0[0] > _w + 24 && q[0] > _w + 24) ||
+                        (a0[1] < -24 && q[1] < -24) || (a0[1] > _h + 24 && q[1] > _h + 24)) {
+                        continue;
+                    }
                     dc.drawLine(a0[0], a0[1], q[0], q[1]);
                 }
             }
@@ -1850,7 +1857,7 @@ class NavigateView extends WatchUi.View {
         dc.setColor(active ? C_ROUTE : C_BANNER, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(cx, cy, r);
         dc.setPenWidth(2);
-        dc.setColor(active ? Graphics.COLOR_WHITE : C_ROUTE, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(active ? Graphics.COLOR_WHITE : C_BORDER, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         var fg = active ? C_BANNER : Graphics.COLOR_WHITE;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
@@ -1885,10 +1892,10 @@ class NavigateView extends WatchUi.View {
         dc.setColor(C_BANNER, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(cx, cy, r);
         dc.setPenWidth(2);
-        dc.setColor(enabled ? C_ROUTE : 0x334155, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(enabled ? C_BORDER : 0x262C35, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, r);
         var arm = (r * 45) / 100;
-        dc.setColor(enabled ? Graphics.COLOR_WHITE : 0x475569, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(enabled ? Graphics.COLOR_WHITE : 0x5F6368, Graphics.COLOR_TRANSPARENT);
         dc.drawLine(cx - arm, cy, cx + arm, cy);
         if (isPlus) {
             dc.drawLine(cx, cy - arm, cx, cy + arm);
@@ -1924,7 +1931,7 @@ class NavigateView extends WatchUi.View {
             if (dir != null && turnName != null && turnName.length() > 0 && !"Station entrance".equals(turnName)) {
                 var t = _turns[cur] as Array;
                 out.add([turnName, Corridor.worldX((t[1] as Numeric).toDouble()), Corridor.worldY((t[0] as Numeric).toDouble()),
-                    dir[0], dir[1], 0xA7F3D0, 2]);
+                    dir[0], dir[1], Graphics.COLOR_WHITE, 2]);
                 skip.add(turnName);
             }
         }
@@ -2067,7 +2074,7 @@ class NavigateView extends WatchUi.View {
         // immediately clear which road to take without hunting for a map label.
         var nextRoad = labelStreet(cur);
         if (nextRoad != null && nextRoad.length() > 0) {
-            return ["Onto " + nextRoad, 0xA7F3D0];
+            return ["Onto " + nextRoad, Graphics.COLOR_WHITE];
         }
         return null;
     }
@@ -2142,7 +2149,7 @@ class NavigateView extends WatchUi.View {
         dc.setColor(C_BANNER, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(x0, y0, cw, _chipH, _chipH / 2);
         dc.setPenWidth(2);
-        dc.setColor(backMode || _rerouting || turnAround ? C_WARN : C_ROUTE, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(backMode || _rerouting || turnAround ? C_WARN : C_BORDER, Graphics.COLOR_TRANSPARENT);
         dc.drawRoundedRectangle(x0, y0, cw, _chipH, _chipH / 2);
         dc.setPenWidth(1);
         var iconCx = x0 + 18 + iconS;
@@ -2235,22 +2242,11 @@ class NavigateView extends WatchUi.View {
     }
 
     private function drawBottomStrip(dc as Graphics.Dc) as Void {
-        // Translucent where the watch blends (the map shows through faintly),
-        // otherwise a solid dark band.
-        var solid = true;
-        if ((Graphics has :createColor) && (dc has :setFill)) {
-            try {
-                dc.setFill(Graphics.createColor(0xD8, 0x0D, 0x19, 0x14));
-                dc.fillRectangle(0, _stripTop, _w, _h - _stripTop);
-                solid = false;
-            } catch (e) {
-                solid = true;
-            }
-        }
-        if (solid) {
-            dc.setColor(C_STRIP, C_STRIP);
-            dc.fillRectangle(0, _stripTop, _w, _h - _stripTop);
-        }
+        // Solid Google Maps dark band + crisp 1 px divider (avoids slow software alpha blending).
+        dc.setColor(C_STRIP, C_STRIP);
+        dc.fillRectangle(0, _stripTop, _w, _h - _stripTop);
+        dc.setColor(0x2F3744, Graphics.COLOR_TRANSPARENT);
+        dc.drawLine(0, _stripTop, _w, _stripTop);
         var y1 = _stripTop + 4;
         var fh = dc.getFontHeight(Graphics.FONT_TINY) - 2;
 

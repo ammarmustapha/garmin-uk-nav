@@ -25,12 +25,14 @@ class JourneyView extends WatchUi.View {
     }
 
     function onShow() as Void {
+        getUkNavApp().setInJourney(true);
         _mq.start();
         syncWaypointForCurrentLeg();
         WatchUi.requestUpdate();
     }
 
     function onHide() as Void {
+        getUkNavApp().setInJourney(false);
         _mq.stop();
     }
 
@@ -150,7 +152,7 @@ class JourneyView extends WatchUi.View {
         }
 
         var leg = _legs[legIndex] as Dictionary;
-        var col = GeoMath.parseHexColor(leg["c"] as String?, 0x34D399);
+        var col = GeoMath.parseHexColor(leg["c"] as String?, 0x2FD38F);
         var lineName = (leg["ln"] instanceof String) ? (leg["ln"] as String) : "Leg";
         var mins = GeoMath.isNum(leg["mins"]) ? (leg["mins"] as Numeric).toNumber().toString() + "m" : "";
         var eta = (trip["eta"] instanceof String) ? (trip["eta"] as String) : "";
@@ -217,7 +219,7 @@ class JourneyView extends WatchUi.View {
             var dStr = GeoMath.formatDist(leg["dist"] as Numeric);
             detail1 = (detail1.length() > 0) ? (detail1 + " · " + dStr) : dStr;
         }
-        dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0xE8EAED, Graphics.COLOR_TRANSPARENT);
         y += _mq.drawFit(dc, 4, y, [Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail1, 1);
 
         // Stops list summary OR next walking turn
@@ -254,9 +256,9 @@ class JourneyView extends WatchUi.View {
         var sH = (h * 12) / 100;
         _startTop = startTop;
         _startBot = _startTop + sH;
-        dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle((w - sW) / 2, _startTop, sW, sH, sH / 2);
-        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x0B1510, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, _startTop + sH / 2, Graphics.FONT_SMALL, "Start", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
         // Bottom status / hint
@@ -266,7 +268,7 @@ class JourneyView extends WatchUi.View {
             : (isOffline
                 ? ["Offline · Menu: Overview", "Offline · Menu", "Offline"] as Array<String>
                 : ["Menu: Overview · Save", "Menu: Overview", "Menu"] as Array<String>);
-        dc.setColor(isOffline ? 0xF59E0B : 0x64748B, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(isOffline ? 0xFDD663 : 0x9AA0A6, Graphics.COLOR_TRANSPARENT);
         _mq.drawFirstFitting(dc, 6, (h * 84) / 100, Graphics.FONT_XTINY, footers);
     }
 }

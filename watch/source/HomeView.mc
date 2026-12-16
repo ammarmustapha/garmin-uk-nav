@@ -1,17 +1,21 @@
+import Toybox.Application.Storage;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
 class HomeView extends WatchUi.View {
+    const CACHE_KEY = "vektor_home_v1";
+
     private var _gps as GpsTracker;
-    private var _status as String = "Loading UK Nav...";
+    private var _status as String = "Loading Vektor...";
     private var _favs as Array<Dictionary> = [] as Array<Dictionary>;
     private var _queued as Dictionary? = null;
     private var _homePlace as Dictionary? = null;
     private var _workPlace as Dictionary? = null;
     private var _reopenTimer as Timer.Timer? = null;
     private var _loaded as Boolean = false;
+    private var _hasCache as Boolean = false;
     private var _menuOpened as Boolean = false;
     private var _visible as Boolean = false;
     private var _needsKey as Boolean = false;
@@ -19,11 +23,58 @@ class HomeView extends WatchUi.View {
     function initialize(gps as GpsTracker) {
         View.initialize();
         _gps = gps;
+        loadCache();
+    }
+
+    private function loadCache() as Void {
+        if (!Config.hasApiToken()) {
+            return;
+        }
+        try {
+            var c = Storage.getValue(CACHE_KEY);
+            if (c instanceof Dictionary) {
+                var d = c as Dictionary;
+                if (d["favs"] instanceof Array) {
+                    _favs = d["favs"] as Array<Dictionary>;
+                }
+                _homePlace = (d["home"] instanceof Dictionary) ? (d["home"] as Dictionary) : null;
+                _workPlace = (d["work"] instanceof Dictionary) ? (d["work"] as Dictionary) : null;
+                _queued = (d["queued"] instanceof Dictionary) ? (d["queued"] as Dictionary) : null;
+                _hasCache = true;
+                _status = "Ready";
+            }
+        } catch (ex) {
+            _hasCache = false;
+        }
+    }
+
+    private function saveCache() as Void {
+        try {
+            var payload = { "favs" => _favs } as Dictionary;
+            if (_homePlace != null) {
+                payload["home"] = _homePlace;
+            }
+            if (_workPlace != null) {
+                payload["work"] = _workPlace;
+            }
+            if (_queued != null) {
+                payload["queued"] = _queued;
+            }
+            Storage.setValue(CACHE_KEY, payload);
+        } catch (ex) {
+        }
     }
 
     function onShow() as Void {
         _visible = true;
         _gps.refresh();
+        if (_hasCache && !_menuOpened && Config.hasApiToken()) {
+            openMainMenu();
+            if (!_loaded) {
+                refreshSilent();
+            }
+            return;
+        }
         if (!_loaded) {
             refresh();
         }
@@ -43,6 +94,15 @@ class HomeView extends WatchUi.View {
     function refreshAndReopen() as Void {
         _menuOpened = false;
         refresh();
+    }
+
+    function refreshSilent() as Void {
+        if (!Config.hasApiToken()) {
+            return;
+        }
+        var lat = _gps.hasFix ? _gps.lat : null;
+        var lon = _gps.hasFix ? _gps.lon : null;
+        ApiClient.fetchHome(lat, lon, method(:onHomeResponse));
     }
 
     function refresh() as Void {
@@ -78,7 +138,10 @@ class HomeView extends WatchUi.View {
             } else {
                 _queued = null;
             }
+            _hasCache = true;
             _status = "Ready";
+            saveCache();
+            getUkNavApp().seedQueue(_queued);
         } else {
             _status = ApiClient.describeError(code);
         }
@@ -125,7 +188,7 @@ class HomeView extends WatchUi.View {
 
     function openMainMenu() as Void {
         _menuOpened = true;
-        var menu = new WatchUi.Menu2({ :title => new MenuTitle("UK Transit Nav", "v" + Config.appVersion()) });
+        var menu = new WatchUi.Menu2({ :title => new MenuTitle("Vektor", "v" + Config.appVersion()) });
 
         if (_needsKey) {
             menu.addItem(new WatchUi.MenuItem("Set Access key", "In Connect IQ phone app", "needkey", {}));
@@ -192,32 +255,32 @@ class HomeView extends WatchUi.View {
         }
 
         var titleY = (h * 30) / 100;
-        dc.setColor(0x34D399, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, titleY, Graphics.FONT_MEDIUM, "UK Transit Nav", Graphics.TEXT_JUSTIFY_CENTER);
+        dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, titleY, Graphics.FONT_MEDIUM, "Vektor", Graphics.TEXT_JUSTIFY_CENTER);
         // Small, dim version just under the title, so it is clear which build is installed.
-        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, titleY + dc.getFontHeight(Graphics.FONT_MEDIUM) - 4, Graphics.FONT_XTINY, "v" + Config.appVersion(), Graphics.TEXT_JUSTIFY_CENTER);
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 50) / 100, Graphics.FONT_SMALL, _status, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, (h * 52) / 100, Graphics.FONT_SMALL, _status, Graphics.TEXT_JUSTIFY_CENTER);
 
-        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
         var hint = _gps.hasFix ? "GPS ready · Tap Menu" : "Waiting GPS · Tap Menu";
-        dc.drawText(w / 2, (h * 70) / 100, Graphics.FONT_XTINY, hint, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, (h * 72) / 100, Graphics.FONT_XTINY, hint, Graphics.TEXT_JUSTIFY_CENTER);
     }
 
     private function drawNeedsKey(dc as Graphics.Dc, w as Number, h as Number) as Void {
-        dc.setColor(0xF59E0B, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0xFDD663, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, (h * 18) / 100, Graphics.FONT_SMALL, "Access key needed", Graphics.TEXT_JUSTIFY_CENTER);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
             w / 2,
             (h * 34) / 100,
             Graphics.FONT_XTINY,
-            "Set Access key in\nConnect IQ app:\nUK Transit Nav >\nSettings",
+            "Set Access key in\nConnect IQ app:\nVektor >\nSettings",
             Graphics.TEXT_JUSTIFY_CENTER
         );
-        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, (h * 80) / 100, Graphics.FONT_XTINY, "v" + Config.appVersion(), Graphics.TEXT_JUSTIFY_CENTER);
     }
 }

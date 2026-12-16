@@ -190,14 +190,14 @@ class MapNavView extends WatchUi.View {
             // Direction tick
             var hx = px + Math.round(Math.sin(_gps.headingRad) * 16.0).toNumber();
             var hy = py - Math.round(Math.cos(_gps.headingRad) * 16.0).toNumber();
-            dc.setColor(0x6EE7B7, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
             dc.setPenWidth(3);
             dc.drawLine(px, py, hx, hy);
 
             // Outer white halo + inner emerald GPS dot
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(px, py, 8);
-            dc.setColor(0x10B981, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(px, py, 5);
         }
 
@@ -217,7 +217,7 @@ class MapNavView extends WatchUi.View {
             var tile = _tiles[_tileIdx] as Dictionary;
             var lbl = (tile["lbl"] instanceof String) ? (tile["lbl"] as String) : "Map";
             var botText = lbl + " (" + (_tileIdx + 1).toString() + "/" + _tiles.size().toString() + ")";
-            drawOverlayPill(dc, 2, w / 2, (h * 86) / 100, botText, 0xA7F3D0);
+            drawOverlayPill(dc, 2, w / 2, (h * 86) / 100, botText, 0xE8EAED);
         }
     }
 
@@ -259,7 +259,7 @@ class MapNavView extends WatchUi.View {
             return;
         }
         var arr = poly as Array;
-        dc.setColor(0x34D399, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(4);
         var prev = arr[0] as Array;
         var p0 = GeoMath.projectToTile((prev[0] as Numeric).toDouble(), (prev[1] as Numeric).toDouble(), bbox, w, h);
@@ -284,7 +284,7 @@ class MapNavView extends WatchUi.View {
         if (pw > maxPw) {
             pw = maxPw;
         }
-        dc.setColor(0x0D1914, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x1C2128, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(cx - pw / 2, cy - ph / 2, pw, ph, ph / 2);
         dc.setColor(color, Graphics.COLOR_TRANSPARENT);
         _mq.drawInBox(dc, slot, cx - pw / 2 + 11, cy - fh / 2, pw - 22, font, text, Graphics.TEXT_JUSTIFY_CENTER, cx);

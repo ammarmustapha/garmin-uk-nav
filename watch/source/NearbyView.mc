@@ -136,7 +136,7 @@ class NearbyView extends WatchUi.View {
         for (var i = 0; i < maxRows; i++) {
             var dep = depArr[i] as Dictionary;
             var y = startY + i * rowH;
-            var col = GeoMath.parseHexColor(dep["c"] as String?, 0x34D399);
+            var col = GeoMath.parseHexColor(dep["c"] as String?, 0x2FD38F);
 
             // Coloured vertical bar
             dc.setColor(col, Graphics.COLOR_TRANSPARENT);
@@ -158,7 +158,7 @@ class NearbyView extends WatchUi.View {
             dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
             _mq.drawInBox(dc, 11 + i * 2, textX, y + (rowH / 2), textW, Graphics.FONT_XTINY, dir, Graphics.TEXT_JUSTIFY_LEFT, textX);
 
-            dc.setColor(0x22C55E, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
             dc.drawText(w - padX, y + (rowH / 4), Graphics.FONT_SMALL, minStr, Graphics.TEXT_JUSTIFY_RIGHT);
         }
     }

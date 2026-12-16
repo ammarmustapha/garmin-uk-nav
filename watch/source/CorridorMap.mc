@@ -171,11 +171,12 @@ class CorridorMap {
     var keys as Array<String> = [] as Array<String>;
     var points as Number = 0;
     var decoded as Number = 0;
+    private var _pending as Number = 0;
     // Street names (one table for the session) and each cell's named lines.
     var names as Array<String> = [] as Array<String>;
     private var _nameIdx as Dictionary<String, Number> = {} as Dictionary<String, Number>;
-    // Cap line segments per frame so FR165 stays snappy (roads always draw first).
-    const MAX_SEGS = 260;
+    // Keep per-frame road segments lean so FR165 renders as fast as possible.
+    const MAX_SEGS = 180;
     private var _lab as Array<Array<Number>?> = [] as Array<Array<Number>?>;
     private var _labEnc as Array<String?> = [] as Array<String?>;
     private var _labRemap as Array<Array<Number>?> = [] as Array<Array<Number>?>;
@@ -189,6 +190,10 @@ class CorridorMap {
 
     function size() as Number {
         return cx.size();
+    }
+
+    function hasPending() as Boolean {
+        return _pending > 0;
     }
 
     function holds(x as Number, y as Number) as Boolean {
@@ -257,6 +262,7 @@ class CorridorMap {
             cx.add(x as Number);
             cy.add(y as Number);
             _enc.add(s as String);
+            _pending++;
             _data.add(null);
             // Defer label decoding to decodePending() alongside road geometry so
             // dense pages (30-40 cells) never trip the Connect IQ watchdog inside onCorridor.
@@ -271,6 +277,9 @@ class CorridorMap {
     }
 
     private function dropOldest() as Void {
+        if (_enc[0] != null && _pending > 0) {
+            _pending--;
+        }
         var d = _data[0];
         if (d != null) {
             points -= d.size();
@@ -292,6 +301,9 @@ class CorridorMap {
     // Decode up to `max` waiting cells, nearest (wx, wy) first, returning true
     // only if at least one decoded cell was within `visPx` of the viewport centre.
     function decodePendingVisible(max as Number, wx as Double, wy as Double, visPx as Double) as Boolean {
+        if (_pending <= 0) {
+            return false;
+        }
         var done = 0;
         var visHit = false;
         var visD2 = visPx * visPx;
@@ -357,6 +369,9 @@ class CorridorMap {
         var d = Corridor.decodeCell(s);
         _data[i] = d;
         _enc[i] = null;
+        if (_pending > 0) {
+            _pending--;
+        }
         points += d.size();
         var ls = _labEnc[i];
         var rm = _labRemap[i];
@@ -559,12 +574,12 @@ class CorridorMap {
         var cs = c * scale;
         var ss = s * scale;
         var segs = 0;
-        // Two passes: roads and rail, then paths on top. Muted sage/charcoal palette
-        // so the bright emerald route line stands out unmistakably at junctions.
+        // Two passes: roads and rail, then paths on top. Google Maps dark mode
+        // neutral grey-slate roads so the route pops cleanly with zero clutter.
         var widths = (scale < 0.45f)
             ? ([2, 1, 1, 1] as Array<Number>)
             : ((scale < 0.75f) ? ([4, 3, 1, 1] as Array<Number>) : ([5, 3, 2, 2] as Array<Number>));
-        var colors = [0x6E8279, 0x3F5249, 0x31453C, 0x566862] as Array<Number>;
+        var colors = [0x4E5B6B, 0x303945, 0x242C36, 0x3E4957] as Array<Number>;
         var maxPass = (scale < 0.5f) ? 1 : 2;
         for (var pass = 0; pass < maxPass; pass++) {
             for (var i = 0; i < cx.size(); i++) {
@@ -621,8 +636,8 @@ class CorridorMap {
                         var sx = ax + (dx * cs + dy * ss).toNumber();
                         var sy = ay + (dy * cs - dx * ss).toNumber();
                         if (j > 0) {
-                            // Skip invisible <3 px micro-segments to cut draw calls ~35%.
-                            if ((sx - px).abs() + (sy - py).abs() < 3 && j + 1 < cnt) {
+                            // Skip tiny <4 px micro-segments for maximum FR165 speed.
+                            if ((sx - px).abs() + (sy - py).abs() < 4 && j + 1 < cnt) {
                                 continue;
                             }
                             dc.drawLine(px, py, sx, sy);

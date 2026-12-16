@@ -229,7 +229,7 @@ class RoutePickerView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
         dc.clear();
         // Destination (what was typed, or the resolved place name)
-        dc.setColor(0x34D399, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         _mq.drawCentered(dc, 1, (h * 26) / 100, Graphics.FONT_SMALL, _label);
         // Searching... / error title
         dc.setColor(_isError ? 0xF87171 : Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
@@ -296,6 +296,7 @@ class TripLoaderView extends WatchUi.View {
 
     function onShow() as Void {
         _visible = true;
+        getUkNavApp().setInJourney(true);
         if (!_requested) {
             _requested = true;
             ApiClient.fetchTrip(_tripId, method(:onTripResponse));
@@ -304,6 +305,7 @@ class TripLoaderView extends WatchUi.View {
 
     function onHide() as Void {
         _visible = false;
+        getUkNavApp().setInJourney(false);
     }
 
     function onTripResponse(code as Number, data as Dictionary or String or Null) as Void {

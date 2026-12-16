@@ -39,6 +39,23 @@ module ApiClient {
         );
     }
 
+    // Ultra-lightweight (~35 byte) check for newly sent phone routes.
+    function pollQueue(
+        cb as Method(code as Number, data as Dictionary or String or Null) as Void
+    ) as Void {
+        var url = Config.getBaseUrl() + "/api/queue/poll";
+        Communications.makeWebRequest(
+            url,
+            {},
+            {
+                :method => Communications.HTTP_REQUEST_METHOD_GET,
+                :headers => buildHeaders(),
+                :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            },
+            cb
+        );
+    }
+
     function fetchNearby(
         lat as Double,
         lon as Double,

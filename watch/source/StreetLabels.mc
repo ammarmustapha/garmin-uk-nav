@@ -346,7 +346,7 @@ class StreetLabels {
         var w = (tw != null) ? (tw as Number) : dc.getTextWidthInPixels(t, font);
         var ph = textH + 4;
         var pw = w + 12;
-        dc.setColor(0x0D1914, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(0x1C2128, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle(x - pw / 2, y - ph / 2, pw, ph, ph / 2);
         dc.setColor(col, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, y, font, t, j);
