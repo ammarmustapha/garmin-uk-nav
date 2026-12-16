@@ -152,10 +152,10 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
   // Fail-closed auth middleware for all /api/* routes (exempts /api/health, allows HMAC on /api/map-tile)
   app.use('/api/*', createAuthMiddleware(config.watchApiToken));
 
-  const NO_STORE = {
+  const NO_STORE: Record<string, string> = {
     'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
     Pragma: 'no-cache',
-  } as const;
+  };
 
   const reverseCache = new Map<string, { exp: number; val: NonNullable<Awaited<ReturnType<typeof reverseGeocodeUK>>> }>();
 

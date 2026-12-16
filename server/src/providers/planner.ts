@@ -14,7 +14,8 @@ import type {
   StoredTrip,
   TripLeg,
 } from '../types.js';
-import { geocodeUK, reverseGeocodeUK } from './geocode.js';
+import { reverseGeocodeUK } from './address.js';
+import { geocodeUK } from './geocode.js';
 import { planGoogleRoutes } from './google.js';
 import { planOsrmRoute } from './osrm.js';
 import { planTflJourney, type PlannedRouteCandidate } from './tfl.js';
