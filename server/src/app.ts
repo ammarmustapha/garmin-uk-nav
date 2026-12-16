@@ -198,7 +198,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'vektor', version: '0.4.2', storage: store.backend });
+    return c.json({ ok: true, service: 'vektor', version: '0.4.3', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
@@ -429,15 +429,17 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     const rawMode = (c.req.query('mode') ?? storedLeg?.m ?? 'walk').toLowerCase();
     const mode: PlanMode = rawMode === 'cycle' ? 'cycle' : 'walk';
     const name = (c.req.query('name') ?? storedLeg?.toName ?? 'Destination').slice(0, 40);
+    const rawHdg = Number.parseFloat(c.req.query('hdg') ?? '');
+    const bearingDeg = Number.isFinite(rawHdg) ? rawHdg : undefined;
 
     let result: Awaited<ReturnType<typeof computeReroute>> = null;
     try {
-      result = await computeReroute(from, to, mode, name, Math.max(0, legIndex), fetchImpl);
+      result = await computeReroute(from, to, mode, name, Math.max(0, legIndex), fetchImpl, bearingDeg);
     } catch {
       result = null;
     }
     if (!result) {
-      return c.json({ err: 'no_route' }, 502);
+      return c.json({ err: 'no_route' }, 502, NO_STORE);
     }
 
     const { res } = result;
@@ -447,10 +449,8 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
     if (stored && storedLeg && applyRerouteToStored(stored, legIndex, result.poly, res)) {
       await store.saveTrip(tripId, stored);
     }
-    // The new route's streets ride along (only cells the watch doesn't hold), so
-    // the map is right the moment the new route shows. `more` = fetch the rest
-    // with /api/nav-corridor.
-    if (c.req.query('have') !== undefined) {
+    // The new route's streets ride along (capped to 4 KB so total stays safely under FR165 BLE limit).
+    if (c.req.query('have') !== undefined && c.req.query('nocor') !== '1') {
       try {
         const cor = await corridorPage(
           cellsAlong(result.poly),
@@ -458,12 +458,12 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
           { dataDir: config.dataDir, fetchImpl },
           BYTE_BUDGETS.rerouteCorridor,
         );
-        return c.json({ ...res, cor });
+        return c.json({ ...res, cor }, 200, NO_STORE);
       } catch {
         // route without streets: the watch keeps what it holds
       }
     }
-    return c.json(res);
+    return c.json(res, 200, NO_STORE);
   });
 
   // --- Place resolution shared by favourites and Home/Work ---

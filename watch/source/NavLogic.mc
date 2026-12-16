@@ -26,15 +26,17 @@ module NavLogic {
     }
 
     // Thresholds
-    const PASS_M = 8.0f;          // a turn counts as passed this far beyond it
-    const OFF_ROUTE_M = 40.0f;    // further than this from the route...
-    const OFF_ROUTE_MS = 10000;   // ...for this long means off route
-    const ARRIVE_M = 18.0f;       // leg end reached
-    const TILE_MOVE_M = 55.0f;    // new map tile after moving this far
-    const TILE_TURN_DEG = 35.0f;  // ...or turning this much
-    const TILE_MIN_MS = 8000;     // ...but at most every 8 s
-    const REROUTE_GAP_MS = 20000;  // at most one reroute per 20 s
-    const REROUTE_RETRY_MS = 15000; // no connection: retry this often (sooner when it comes back)
+    const PASS_M = 8.0f;           // a turn counts as passed this far beyond it
+    const OFF_ROUTE_M = 25.0f;     // further than this from the walking route...
+    const OFF_ROUTE_MS = 4000;     // ...for 4 s triggers an automatic reroute
+    const ARRIVE_M = 18.0f;        // leg end reached
+    const TILE_MOVE_M = 55.0f;     // new map tile after moving this far
+    const TILE_TURN_DEG = 35.0f;   // ...or turning this much
+    const TILE_MIN_MS = 8000;      // ...but at most every 8 s
+    const REROUTE_GAP_MS = 10000;  // at most one reroute per 10 s
+    const REROUTE_RETRY_MS = 6000; // no connection: retry every 6 s (sooner when phone returns)
+    const REROUTE_TIMEOUT_MS = 10000; // unlock _rerouting if BLE drops callback
+    const TA_REROUTE_MS = 5000;    // walking past "Turn around" for 5 s escalates to forward reroute
     const EDGE_PX = 100;           // fetch more streets this close (z17 px ~75 m) to the corridor's edge
     const EDGE_GAP_MS = 20000;     // ...at most every 20 s
 
@@ -312,10 +314,12 @@ module NavLogic {
     // Off-route timer: returns the new "off since" timestamp (-1 when on route).
     // The caller treats (now - offSince) >= OFF_ROUTE_MS as off route.
     function offRouteSince(perpM as Float, accuracyM as Float, offSince as Number, nowMs as Number) as Number {
-        // Allow for a poor fix: a 30 m-accuracy fix needs a bigger margin.
+        // Allow a modest margin for poor city-street GPS without inflating to 60 m.
         var limit = OFF_ROUTE_M;
         if (accuracyM > 20.0f) {
-            limit = OFF_ROUTE_M + (accuracyM - 20.0f);
+            var pad = (accuracyM - 20.0f) * 0.65f;
+            if (pad > 13.0f) { pad = 13.0f; }
+            limit = OFF_ROUTE_M + pad;
         }
         if (perpM <= limit) {
             return -1;

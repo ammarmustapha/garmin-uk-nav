@@ -97,14 +97,14 @@ function testJitterDoesNotReroute(logger as Test.Logger) as Boolean {
     var since = -1;
     var fired = false;
     for (var t = 0; t < 60; t++) {
-        var perp = (t % 4 == 3) ? 32.0f : 47.0f; // 3 fixes out, 1 back in, repeating
+        var perp = (t % 4 == 3) ? 18.0f : 32.0f; // 3 fixes out, 1 back in (< 25 m), repeating
         since = NavLogic.offRouteSince(perp, 15.0f, since, t * 1000);
         if (NavLogic.isOffRoute(since, t * 1000)) {
             fired = true;
         }
     }
     Test.assert(!fired);
-    // Clearly off (60 m) for the dwell: fires once 10 s have passed
+    // Clearly off (60 m) for the dwell: fires once 4 s have passed
     since = -1;
     var firstAt = -1;
     for (var t2 = 0; t2 < 20; t2++) {
@@ -113,7 +113,7 @@ function testJitterDoesNotReroute(logger as Test.Logger) as Boolean {
             firstAt = t2;
         }
     }
-    Test.assertEqual(firstAt, 10);
+    Test.assertEqual(firstAt, 4);
     return true;
 }
 

@@ -164,18 +164,19 @@ function testAlerts(logger as Test.Logger) as Boolean {
 function testOffRoute(logger as Test.Logger) as Boolean {
     // On route: timer cleared
     Test.assertEqual(NavLogic.offRouteSince(12.0f, 6.0f, -1, 1000), -1);
-    // 50 m off with a good fix starts the timer
-    var since = NavLogic.offRouteSince(50.0f, 6.0f, -1, 1000);
+    // 30 m off with a good fix starts the timer (threshold 25 m, dwell 4 s)
+    var since = NavLogic.offRouteSince(30.0f, 6.0f, -1, 1000);
     Test.assertEqual(since, 1000);
-    Test.assert(!NavLogic.isOffRoute(since, 6000));
-    since = NavLogic.offRouteSince(55.0f, 6.0f, since, 11000);
+    Test.assert(!NavLogic.isOffRoute(since, 3500));
+    since = NavLogic.offRouteSince(32.0f, 6.0f, since, 5000);
     Test.assertEqual(since, 1000);
-    Test.assert(NavLogic.isOffRoute(since, 11000));
+    Test.assert(NavLogic.isOffRoute(since, 5000));
     // Back on route resets
-    Test.assertEqual(NavLogic.offRouteSince(10.0f, 6.0f, since, 12000), -1);
-    Test.assert(!NavLogic.isOffRoute(-1, 12000));
-    // Poor fix (40 m accuracy): 50 m off is still within the margin
-    Test.assertEqual(NavLogic.offRouteSince(50.0f, 40.0f, -1, 1000), -1);
+    Test.assertEqual(NavLogic.offRouteSince(10.0f, 6.0f, since, 6000), -1);
+    Test.assert(!NavLogic.isOffRoute(-1, 6000));
+    // Poor fix (40 m accuracy): limit capped at 38 m so 35 m is tolerated, 45 m triggers reroute
+    Test.assertEqual(NavLogic.offRouteSince(35.0f, 40.0f, -1, 1000), -1);
+    Test.assertEqual(NavLogic.offRouteSince(45.0f, 40.0f, -1, 1000), 1000);
     return true;
 }
 

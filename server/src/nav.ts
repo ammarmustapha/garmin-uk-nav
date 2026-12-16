@@ -172,8 +172,9 @@ export async function computeReroute(
   toName: string,
   legIndex: number,
   fetchImpl: typeof fetch = fetch,
+  bearingDeg?: number,
 ): Promise<{ res: RerouteResponse; poly: Coord[] } | null> {
-  const path = await routeOsrmPath(from, to, mode === 'cycle' ? 'cycle' : 'walk', toName, fetchImpl);
+  const path = await routeOsrmPath(from, to, mode === 'cycle' ? 'cycle' : 'walk', toName, fetchImpl, bearingDeg);
   if (!path || path.raw.length < 2) return null;
   const poly = douglasPeucker(path.raw, 5, MAX_WALK_PTS);
   const turns = withArrival(path.turns, poly[poly.length - 1], toName);

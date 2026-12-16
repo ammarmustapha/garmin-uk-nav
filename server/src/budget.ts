@@ -14,7 +14,7 @@ export const BYTE_BUDGETS = {
   mapTile: 35 * 1024, // 35 KB
   navTile: 25 * 1024, // 25 KB (heading-up Navigate map)
   reroute: 3 * 1024, // 3 KB
-  rerouteCorridor: 10 * 1024, // streets sent with a reroute
+  rerouteCorridor: 4 * 1024, // keep total /api/reroute safely <= ~7 KB for FR165 BLE JSON parser
   corridorPage: 14 * 1024, // one /api/nav-corridor page
 } as const;
 

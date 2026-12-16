@@ -240,6 +240,8 @@ module ApiClient {
         mode as String,
         name as String,
         have as String,
+        hdgDeg as Float?,
+        noCor as Boolean,
         cb as Method(code as Number, data as Dictionary or String or Null) as Void
     ) as Void {
         var url = Config.getBaseUrl() + "/api/reroute";
@@ -249,18 +251,26 @@ module ApiClient {
             "leg" => leg.toString(),
             "mode" => mode,
             "name" => name,
-            // Streets of the new route ride along, minus the cells already held.
-            "have" => have
-        };
+            "have" => have,
+            "_" => System.getTimer().toString()
+        } as Dictionary;
         if (tripId != null) {
             params["trip"] = tripId;
         }
+        if (hdgDeg != null) {
+            params["hdg"] = hdgDeg.toNumber().toString();
+        }
+        if (noCor) {
+            params["nocor"] = "1";
+        }
+        var headers = buildHeaders();
+        headers["Cache-Control"] = "no-cache";
         Communications.makeWebRequest(
             url,
             params,
             {
                 :method => Communications.HTTP_REQUEST_METHOD_GET,
-                :headers => buildHeaders(),
+                :headers => headers,
                 :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
             },
             cb

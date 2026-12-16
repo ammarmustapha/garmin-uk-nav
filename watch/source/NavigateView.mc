@@ -50,6 +50,7 @@ class NavigateView extends WatchUi.View {
     private var _userHdg as Float = 0.0f;
     // Turn around prompt and "destination close behind" note (0.3.5)
     private var _ta as TurnAround = new TurnAround();
+    private var _taSince as Number = -1;
     private var _dh as DestHint = new DestHint();
     private var _sampleFixMs as Number = -1;
     private var _dhDist as Float = 0.0f;
@@ -73,6 +74,8 @@ class NavigateView extends WatchUi.View {
     private var _arrivedAt as String = "";
     private var _rerouting as Boolean = false;
     private var _rerouteLeg as Number = -1;
+    private var _rerouteReqMs as Number = 0;
+    private var _rerouteNoCor as Boolean = false;
     private var _lastRerouteMs as Number = -100000;
     private var _offMsg as String = "";
     private var _showPreview as Boolean = false;
@@ -378,6 +381,7 @@ class NavigateView extends WatchUi.View {
         _offMsg = "";
         // A new leg or a rerouted one: the route ahead may start behind him.
         _ta.reset(true);
+        _taSince = -1;
         _stopPath = null;
         _stopAlong = [] as Array<Float>;
         _stops = [] as Array;
@@ -690,12 +694,17 @@ class NavigateView extends WatchUi.View {
             }
         }
 
-        // Off route: only after a clear distance plus a dwell (NavLogic), so GPS
-        // jitter never fires a reroute. No connection: "Back to route" to the
-        // nearest point of the route, and retry as soon as the phone is back.
+        // Unlock reroute if a BLE callback was silently dropped.
+        if (_rerouting && (now - _rerouteReqMs) >= NavLogic.REROUTE_TIMEOUT_MS) {
+            _rerouting = false;
+        }
+
+        // Off route (> 25-38 m for 4 s) OR user kept walking past "Turn around" for 5 s:
+        // automatically reroute forward in the direction they chose!
         _offSince = NavLogic.offRouteSince(_perp, _gps.accuracyMeters(), _offSince, now);
+        var wrongWayLong = _ta.active && _taSince >= 0 && (now - _taSince) >= NavLogic.TA_REROUTE_MS && _gps.speed > 0.5f;
         var connected = ApiClient.isPhoneConnected();
-        if (NavLogic.isOffRoute(_offSince, now)) {
+        if (NavLogic.isOffRoute(_offSince, now) || wrongWayLong) {
             var back = path.pointAt(_along);
             _backLat = back[0];
             _backLon = back[1];
@@ -707,7 +716,7 @@ class NavigateView extends WatchUi.View {
             if (!_rerouting && (now - _lastRerouteMs) >= wait) {
                 startReroute(now);
             }
-        } else if (_offSince < 0) {
+        } else if (_offSince < 0 && !_ta.active) {
             _offMsg = "";
             _rerouteOffline = false;
             _backDist = -1.0f;
@@ -727,9 +736,11 @@ class NavigateView extends WatchUi.View {
         var ev = _ta.onFix(xy[0], xy[1], _along, NavLogic.offDeg(courseDeg, aim[0]), moving, decidable);
         if (ev == NavLogic.EV_SHOW) {
             _showPreview = false;
+            _taSince = System.getTimer();
             alert(3);
             Perf.ev("turn around");
         } else if (ev == NavLogic.EV_CLEAR) {
+            _taSince = -1;
             Perf.ev("turn around clear");
         }
 
@@ -1178,11 +1189,13 @@ class NavigateView extends WatchUi.View {
             return;
         }
         var mode = (leg["m"] instanceof String && (leg["m"] as String).equals("cycle")) ? "cycle" : "walk";
+        var hdg = (_gps.speed > 0.6f) ? _gps.headingDeg() : null;
         _rerouting = true;
         _rerouteLeg = legIndex;
+        _rerouteReqMs = now;
         _lastRerouteMs = now;
         Perf.ev("req reroute");
-        ApiClient.reroute(_gps.lat, _gps.lon, end[0], end[1], _tripId, legIndex, mode, legTo(), corridor.haveParam(), method(:onReroute));
+        ApiClient.reroute(_gps.lat, _gps.lon, end[0], end[1], _tripId, legIndex, mode, legTo(), corridor.haveParam(), hdg, _rerouteNoCor, method(:onReroute));
         WatchUi.requestUpdate();
     }
 
@@ -1200,6 +1213,7 @@ class NavigateView extends WatchUi.View {
         if (code == 200 && data instanceof Dictionary && leg != null && _isWalk) {
             var d = data as Dictionary;
             _rerouteOffline = false;
+            _rerouteNoCor = false;
             // The new route's streets came with it: the map is right at once.
             var cor = d["cor"];
             if (cor instanceof Dictionary) {
@@ -1222,6 +1236,10 @@ class NavigateView extends WatchUi.View {
                 alert(1);
                 update();
             }
+        } else if ((code == -402 || code == -403) && !_rerouteNoCor) {
+            // Payload too large over BLE: retry immediately without bundled corridor cells.
+            _rerouteNoCor = true;
+            _lastRerouteMs = 0;
         } else if (code < 0 || code == 404 || code >= 500) {
             // No connection (or no server): guide back to the route, retry later.
             _rerouteOffline = true;

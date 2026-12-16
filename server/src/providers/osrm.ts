@@ -55,15 +55,33 @@ export async function routeOsrmPath(
   mode: PlanMode,
   toLabel: string,
   fetchImpl: typeof fetch = fetch,
+  bearingDeg?: number,
 ): Promise<OsrmPath | null> {
-  const url = `${osrmBaseUrl(mode)}/${round5(fromCoord[1])},${round5(fromCoord[0])};${round5(toCoord[1])},${round5(toCoord[0])}?overview=full&geometries=geojson&steps=true`;
-  const res = await fetchImpl(url, {
-    headers: { 'User-Agent': 'garmin-uk-nav/0.3.0 (https://github.com/haroutB5/garmin-uk-nav)' },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) return null;
-  const data = (await res.json()) as OsrmResponse;
-  const route = data.routes?.[0];
+  const base = `${osrmBaseUrl(mode)}/${round5(fromCoord[1])},${round5(fromCoord[0])};${round5(toCoord[1])},${round5(toCoord[0])}?overview=full&geometries=geojson&steps=true`;
+  const urls: string[] = [];
+  if (typeof bearingDeg === 'number' && Number.isFinite(bearingDeg)) {
+    const b = ((Math.round(bearingDeg) % 360) + 360) % 360;
+    urls.push(`${base}&bearings=${b},65;`);
+  }
+  urls.push(base);
+
+  let route: NonNullable<OsrmResponse['routes']>[number] | undefined;
+  for (const url of urls) {
+    try {
+      const res = await fetchImpl(url, {
+        headers: { 'User-Agent': 'garmin-uk-nav/0.3.0 (https://github.com/haroutB5/garmin-uk-nav)' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as OsrmResponse;
+      if (data.routes?.[0]) {
+        route = data.routes[0];
+        break;
+      }
+    } catch {
+      // Fall through to unconstrained retry if bearing-biased lookup failed
+    }
+  }
   if (!route) return null;
 
   const raw: Coord[] = (route.geometry?.coordinates ?? []).map(([lon, lat]) => [round5(lat), round5(lon)]);
