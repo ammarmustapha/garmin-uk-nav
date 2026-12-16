@@ -148,6 +148,43 @@ class JourneyView extends WatchUi.View {
         return ((turns as Array).size() > 1) ? 1 : 0;
     }
 
+    // Clean up redundant prefixes ("Walk to ...") and shouting ALL CAPS addresses.
+    private function cleanDestLabel(raw as String) as String {
+        var s = raw;
+        if (s.find("Walk to ") == 0) {
+            s = s.substring(8, s.length()) as String;
+        } else if (s.find("Cycle to ") == 0) {
+            s = s.substring(9, s.length()) as String;
+        } else if (s.find("Walk towards ") == 0) {
+            s = s.substring(13, s.length()) as String;
+        }
+        // If string has >= 4 uppercase letters and zero lowercase letters, title-case it nicely.
+        var chars = s.toCharArray();
+        var uppers = 0;
+        var lowers = 0;
+        for (var i = 0; i < chars.size(); i++) {
+            var c = chars[i].toNumber();
+            if (c >= 65 && c <= 90) { uppers++; }
+            else if (c >= 97 && c <= 122) { lowers++; }
+        }
+        if (uppers >= 4 && lowers == 0) {
+            var out = "" as String;
+            var cap = true;
+            for (var i = 0; i < chars.size(); i++) {
+                var c = chars[i].toNumber();
+                if (c >= 65 && c <= 90) {
+                    out += (cap ? chars[i] : (c + 32).toChar()).toString();
+                    cap = false;
+                } else {
+                    out += chars[i].toString();
+                    cap = (c == 32 || c == 45 || c == 47 || c == 44);
+                }
+            }
+            return out;
+        }
+        return s;
+    }
+
     function onUpdate(dc as Graphics.Dc) as Void {
         var w = dc.getWidth();
         var h = dc.getHeight();
@@ -161,108 +198,113 @@ class JourneyView extends WatchUi.View {
         }
 
         var leg = _legs[legIndex] as Dictionary;
-        var col = GeoMath.parseHexColor(leg["c"] as String?, 0x2FD38F);
-        var lineName = (leg["ln"] instanceof String) ? (leg["ln"] as String) : "Leg";
-        var mins = GeoMath.isNum(leg["mins"]) ? (leg["mins"] as Numeric).toNumber().toString() + "m" : "";
+        var mode = (leg["m"] instanceof String) ? (leg["m"] as String) : "";
+        var isActiveLeg = mode.equals("walk") || mode.equals("cycle");
+        var lineName = (leg["ln"] instanceof String) ? (leg["ln"] as String) : "Route";
+        var minsNum = GeoMath.isNum(leg["mins"]) ? (leg["mins"] as Numeric).toNumber() : 0;
         var eta = (trip["eta"] instanceof String) ? (trip["eta"] as String) : "";
-        var isOffline = (trip["offline"] == true) || (gps.accuracy == Position.QUALITY_NOT_AVAILABLE);
-
-        // Top step counter & ETA: the longest wording that fits inside the circle
-        // at this height (the bezel used to cut "Leg" to "eg").
-        var legNo = (legIndex + 1).toString() + "/" + _legs.size().toString();
-        var topY = (h * 11) / 100;
-        var tops = [("Leg " + legNo) as String] as Array<String>;
-        if (eta.length() > 0) {
-            tops = ["Leg " + legNo + " · ETA " + eta, "Leg " + legNo + " · " + eta, legNo + " · " + eta] as Array<String>;
-        }
-        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        _mq.drawFirstFitting(dc, 1, topY, Graphics.FONT_XTINY, tops);
-
-        // Coloured line badge pill
-        var pillW = (w * 68) / 100;
-        var pillH = (h * 13) / 100;
-        var pillX = (w - pillW) / 2;
-        var pillY = (h * 19) / 100;
-        dc.setColor(col, Graphics.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(pillX, pillY, pillW, pillH, pillH / 2);
-
-        // Dark text on bright yellow Circle line, white otherwise
-        var textCol = (col == 0xFFD300 || col == 0xF3A9BB) ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
-        dc.setColor(textCol, Graphics.COLOR_TRANSPARENT);
-        var badgeText = lineName;
-        if (mins.length() > 0) {
-            badgeText = badgeText + " · " + mins;
-        }
-        var badgeFont = Graphics.FONT_SMALL;
-        if (dc.getTextWidthInPixels(badgeText, badgeFont) > pillW - pillH) {
-            badgeFont = Graphics.FONT_TINY;
-        }
-        var badgeH = dc.getFontHeight(badgeFont);
-        var badgePad = pillH / 2;
-        _mq.drawInBox(dc, 2, pillX + badgePad, pillY + (pillH - badgeH) / 2, pillW - 2 * badgePad, badgeFont, badgeText, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
-
-        // Primary instruction / destination stop
         var toStop = (leg["to"] instanceof String) ? (leg["to"] as String) : "";
         var dir = (leg["dir"] instanceof String) ? (leg["dir"] as String) : "";
         var dep = (leg["dep"] instanceof String) ? (leg["dep"] as String) : "";
         var plat = (leg["plat"] instanceof String) ? (leg["plat"] as String) : "";
-        var mode = (leg["m"] instanceof String) ? (leg["m"] as String) : "";
+        var isOffline = (trip["offline"] == true);
+        var multiLeg = _legs.size() > 1;
+        var legNo = (legIndex + 1).toString() + "/" + _legs.size().toString();
 
-        // The middle block flows down from the pill to the Start button. Each line
-        // is drawn static in the largest font that fits the circle, wrapping to two
-        // lines before it would ever scroll.
-        var startTop = (h * 70) / 100;
-        var y = pillY + pillH + 6;
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        var mainTitle = mode.equals("walk") ? (dir.length() > 0 ? dir : ("Walk to " + toStop)) : ("To: " + toStop);
-        y += _mq.drawFit(dc, 3, y, [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>, mainTitle, 2) + 2;
+        var startTop = (h * 71) / 100;
 
-        // Departure / platform / stops count
-        var detail1 = "";
-        if (dep.length() > 0) {
-            detail1 = "Dep " + dep;
-        }
-        if (plat.length() > 0) {
-            detail1 = (detail1.length() > 0) ? (detail1 + " · " + plat) : plat;
-        } else if (GeoMath.isNum(leg["dist"])) {
-            var dStr = GeoMath.formatDist(leg["dist"] as Numeric);
-            detail1 = (detail1.length() > 0) ? (detail1 + " · " + dStr) : dStr;
-        }
-        dc.setColor(0xE8EAED, Graphics.COLOR_TRANSPARENT);
-        y += _mq.drawFit(dc, 4, y, [Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail1, 1);
-
-        // Stops list summary OR next walking turn
-        var detail2 = "";
-        var stops = leg["stops"];
-        var turns = leg["turns"];
-        if (stops instanceof Array && (stops as Array).size() > 0) {
-            var sArr = stops as Array;
-            detail2 = sArr.size().toString() + " stops · get off " + (sArr[sArr.size() - 1] as String);
-        } else if (turns instanceof Array && (turns as Array).size() > 0) {
-            var tArr = turns as Array;
-            var ti = nextTurnIndex(leg);
-            var t0 = tArr[ti] as Array;
-            if (t0.size() >= 4) {
-                var liveDist = gps.getDistanceToTarget();
-                // turn[3] is the distance *after* that turn; without live GPS use the
-                // preceding turn's distance (which is the leg distance *to* turn `ti`).
-                var fallbackM = (ti > 0 && (tArr[ti - 1] as Array).size() >= 4)
-                    ? ((tArr[ti - 1] as Array)[3] as Numeric)
-                    : (t0[3] as Numeric);
-                var dm = (liveDist != null) ? GeoMath.formatDist(liveDist) : GeoMath.formatDist(fallbackM);
-                detail2 = dm + " · " + (t0[2] as String);
+        if (isActiveLeg) {
+            // Calm, minimal Walk/Cycle Start screen:
+            // 1) Quiet mode header  2) Clean destination  3) Time · Distance + ETA  4) Start button
+            var topLbl = mode.equals("cycle") ? "CYCLE" : "WALK";
+            if (multiLeg) {
+                topLbl = legNo + " · " + topLbl;
             }
-        } else if (dir.length() > 0) {
-            detail2 = dir;
-        }
-        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
-        var xh = dc.getFontHeight(Graphics.FONT_XTINY);
-        var lines2 = (y + 2 * xh - 4 <= startTop - 2) ? 2 : 1;
-        _mq.drawFit(dc, 5, y, [Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail2, lines2);
+            var topY = (h * 13) / 100;
+            dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, topY, Graphics.FONT_XTINY, topLbl, Graphics.TEXT_JUSTIFY_CENTER);
 
-        // Main action: Start (tap it or press Select)
-        var sW = (w * 46) / 100;
-        var sH = (h * 12) / 100;
+            var destRaw = (toStop.length() > 0) ? toStop : dir;
+            var destTitle = cleanDestLabel(destRaw);
+            var titleY = (h * 25) / 100;
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            var usedH = _mq.drawFit(
+                dc,
+                3,
+                titleY,
+                [Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>,
+                destTitle,
+                2
+            );
+
+            // Key stat row: "12 min · 916 m"
+            var stat = (minsNum > 0) ? (minsNum.toString() + " min") : "";
+            if (GeoMath.isNum(leg["dist"])) {
+                var dStr = GeoMath.formatDist(leg["dist"] as Numeric);
+                stat = (stat.length() > 0) ? (stat + " · " + dStr) : dStr;
+            }
+            var statY = titleY + usedH + 10;
+            if (statY < (h * 48) / 100) {
+                statY = (h * 48) / 100;
+            }
+            dc.setColor(0xE8EAED, Graphics.COLOR_TRANSPARENT);
+            var statH = _mq.drawFit(dc, 4, statY, [Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>, stat, 1);
+
+            if (eta.length() > 0 && statY + statH + 4 < startTop - 10) {
+                dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(w / 2, statY + statH + 2, Graphics.FONT_XTINY, "Arrive " + eta, Graphics.TEXT_JUSTIFY_CENTER);
+            }
+        } else {
+            // Calm Transit leg screen: compact real-line badge + stop + departure/platform/stops
+            var topY = (h * 11) / 100;
+            var topStr = multiLeg
+                ? (eta.length() > 0 ? (legNo + " · Arrive " + eta) : ("Leg " + legNo))
+                : (eta.length() > 0 ? ("Arrive " + eta) : "TRANSIT");
+            dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, topY, Graphics.FONT_XTINY, topStr, Graphics.TEXT_JUSTIFY_CENTER);
+
+            var col = GeoMath.parseHexColor(leg["c"] as String?, 0x3C4554);
+            var pillW = (w * 60) / 100;
+            var pillH = (h * 11) / 100;
+            var pillX = (w - pillW) / 2;
+            var pillY = (h * 20) / 100;
+            dc.setColor(col, Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(pillX, pillY, pillW, pillH, pillH / 2);
+
+            var textCol = (col == 0xFFD300 || col == 0xF3A9BB) ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
+            dc.setColor(textCol, Graphics.COLOR_TRANSPARENT);
+            var badgeText = (minsNum > 0) ? (lineName + " · " + minsNum.toString() + "m") : lineName;
+            var badgeFont = Graphics.FONT_TINY;
+            var badgeH = dc.getFontHeight(badgeFont);
+            var badgePad = pillH / 2;
+            _mq.drawInBox(dc, 2, pillX + badgePad, pillY + (pillH - badgeH) / 2, pillW - 2 * badgePad, badgeFont, badgeText, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
+
+            var y = pillY + pillH + 10;
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            var destTitle = cleanDestLabel(toStop);
+            y += _mq.drawFit(dc, 3, y, [Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>, destTitle, 2) + 6;
+
+            var detail = "";
+            if (dep.length() > 0) {
+                detail = "Dep " + dep;
+            }
+            if (plat.length() > 0) {
+                detail = (detail.length() > 0) ? (detail + " · " + plat) : plat;
+            }
+            var stops = leg["stops"];
+            if (stops instanceof Array && (stops as Array).size() > 0) {
+                var sc = (stops as Array).size().toString() + " stops";
+                detail = (detail.length() > 0) ? (detail + " · " + sc) : sc;
+            }
+            if (detail.length() > 0 && y < startTop - 8) {
+                dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
+                _mq.drawFit(dc, 4, y, [Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail, 1);
+            }
+        }
+
+        // Main action: generous Vektor Start pill (tap it or press Select)
+        var sW = (w * 52) / 100;
+        var sH = (h * 13) / 100;
         _startTop = startTop;
         _startBot = _startTop + sH;
         dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
@@ -270,15 +312,12 @@ class JourneyView extends WatchUi.View {
         dc.setColor(0x0B1510, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, _startTop + sH / 2, Graphics.FONT_SMALL, "Start", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
 
-        // Bottom status / hint
-        // Bottom status / hint: the longest wording that fits this low on the circle.
-        var footers = _statusMsg.length() > 0
-            ? [_statusMsg] as Array<String>
-            : (isOffline
-                ? ["Offline · Menu: Overview", "Offline · Menu", "Offline"] as Array<String>
-                : ["Menu: Overview · Save", "Menu: Overview", "Menu"] as Array<String>);
-        dc.setColor(isOffline ? 0xFDD663 : 0x9AA0A6, Graphics.COLOR_TRANSPARENT);
-        _mq.drawFirstFitting(dc, 6, (h * 84) / 100, Graphics.FONT_XTINY, footers);
+        // Only show a quiet bottom status when genuinely offline or displaying a status message.
+        if (_statusMsg.length() > 0 || isOffline) {
+            var foot = (_statusMsg.length() > 0) ? _statusMsg : "Offline";
+            dc.setColor(isOffline ? 0xFDD663 : 0x9AA0A6, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, (h * 86) / 100, Graphics.FONT_XTINY, foot, Graphics.TEXT_JUSTIFY_CENTER);
+        }
     }
 }
 
