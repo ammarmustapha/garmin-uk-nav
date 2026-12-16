@@ -185,6 +185,15 @@ class JourneyView extends WatchUi.View {
         return s;
     }
 
+    // Clean distance string with a subtle space before unit ("1.7 km", "916 m").
+    private function niceDist(m as Numeric) as String {
+        var meters = m.toFloat();
+        if (meters >= 1000.0f) {
+            return (meters / 1000.0f).format("%.1f") + " km";
+        }
+        return meters.toNumber().toString() + " m";
+    }
+
     function onUpdate(dc as Graphics.Dc) as Void {
         var w = dc.getWidth();
         var h = dc.getHeight();
@@ -211,52 +220,82 @@ class JourneyView extends WatchUi.View {
         var multiLeg = _legs.size() > 1;
         var legNo = (legIndex + 1).toString() + "/" + _legs.size().toString();
 
-        var startTop = (h * 71) / 100;
+        // Start button anchored cleanly in the lower third with generous bottom balance
+        var sW = (w * 54) / 100;
+        var sH = (h * 13) / 100;
+        var startTop = (h * 73) / 100;
+        _startTop = startTop;
+        _startBot = _startTop + sH;
 
         if (isActiveLeg) {
-            // Calm, minimal Walk/Cycle Start screen:
-            // 1) Quiet mode header  2) Clean destination  3) Time · Distance + ETA  4) Start button
+            // 1) Sleek dark mode capsule pill with subtle Vektor emerald indicator dot
             var topLbl = mode.equals("cycle") ? "CYCLE" : "WALK";
             if (multiLeg) {
                 topLbl = legNo + " · " + topLbl;
             }
-            var topY = (h * 13) / 100;
-            dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, topY, Graphics.FONT_XTINY, topLbl, Graphics.TEXT_JUSTIFY_CENTER);
+            var chipFont = Graphics.FONT_XTINY;
+            var chipTxtW = dc.getTextWidthInPixels(topLbl, chipFont);
+            var chipH = dc.getFontHeight(chipFont) + 6;
+            if (chipH < 28) { chipH = 28; }
+            var dotR = 3;
+            var chipW = chipTxtW + 32;
+            var chipX = (w - chipW) / 2;
+            var chipY = (h * 9) / 100;
+            dc.setColor(0x1C2128, Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(chipX, chipY, chipW, chipH, chipH / 2);
+            dc.setColor(0x2F3744, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(1);
+            dc.drawRoundedRectangle(chipX, chipY, chipW, chipH, chipH / 2);
+            dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(chipX + 14, chipY + chipH / 2, dotR);
+            dc.setColor(0xD2D6DC, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(chipX + 22, chipY + chipH / 2, chipFont, topLbl, Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
 
+            // 2) Crisp destination title (FONT_SMALL max so 2-line names stay spacious & never crowd)
             var destRaw = (toStop.length() > 0) ? toStop : dir;
             var destTitle = cleanDestLabel(destRaw);
-            var titleY = (h * 25) / 100;
+            var titleTop = chipY + chipH + 14;
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             var usedH = _mq.drawFit(
                 dc,
                 3,
-                titleY,
-                [Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>,
+                titleTop,
+                [Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>,
                 destTitle,
                 2
             );
 
-            // Key stat row: "12 min · 916 m"
+            // 3) Subtle hairline separator between destination and metrics
+            var divY = titleTop + usedH + 12;
+            var minDivY = (h * 43) / 100;
+            var maxDivY = (h * 47) / 100;
+            if (divY < minDivY) { divY = minDivY; }
+            if (divY > maxDivY) { divY = maxDivY; }
+            dc.setColor(0x2A313D, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(1);
+            dc.drawLine(w / 2 - (w * 16) / 100, divY, w / 2 + (w * 16) / 100, divY);
+
+            // 4) Metrics block: "25 min · 1.7 km" + "Arrive 12:07" with guaranteed clearance above Start
             var stat = (minsNum > 0) ? (minsNum.toString() + " min") : "";
             if (GeoMath.isNum(leg["dist"])) {
-                var dStr = GeoMath.formatDist(leg["dist"] as Numeric);
+                var dStr = niceDist(leg["dist"] as Numeric);
                 stat = (stat.length() > 0) ? (stat + " · " + dStr) : dStr;
             }
-            var statY = titleY + usedH + 10;
-            if (statY < (h * 48) / 100) {
-                statY = (h * 48) / 100;
-            }
-            dc.setColor(0xE8EAED, Graphics.COLOR_TRANSPARENT);
-            var statH = _mq.drawFit(dc, 4, statY, [Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>, stat, 1);
+            var statY = divY + 10;
+            dc.setColor(0xF1F3F4, Graphics.COLOR_TRANSPARENT);
+            var statH = _mq.drawFit(dc, 4, statY, [Graphics.FONT_TINY, Graphics.FONT_XTINY] as Array<Graphics.FontType>, stat, 1);
 
-            if (eta.length() > 0 && statY + statH + 4 < startTop - 10) {
-                dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(w / 2, statY + statH + 2, Graphics.FONT_XTINY, "Arrive " + eta, Graphics.TEXT_JUSTIFY_CENTER);
+            if (eta.length() > 0) {
+                var etaY = statY + statH + 4;
+                var etaH = dc.getFontHeight(Graphics.FONT_XTINY);
+                if (etaY + etaH <= startTop - 14) {
+                    dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
+                    dc.drawText(w / 2, etaY, Graphics.FONT_XTINY, "Arrive " + eta, Graphics.TEXT_JUSTIFY_CENTER);
+                }
             }
         } else {
-            // Calm Transit leg screen: compact real-line badge + stop + departure/platform/stops
-            var topY = (h * 11) / 100;
+            // Calm Transit leg screen: compact real-line badge + stop + divider + departure/stops
+            var topY = (h * 9) / 100;
             var topStr = multiLeg
                 ? (eta.length() > 0 ? (legNo + " · Arrive " + eta) : ("Leg " + legNo))
                 : (eta.length() > 0 ? ("Arrive " + eta) : "TRANSIT");
@@ -264,10 +303,10 @@ class JourneyView extends WatchUi.View {
             dc.drawText(w / 2, topY, Graphics.FONT_XTINY, topStr, Graphics.TEXT_JUSTIFY_CENTER);
 
             var col = GeoMath.parseHexColor(leg["c"] as String?, 0x3C4554);
-            var pillW = (w * 60) / 100;
-            var pillH = (h * 11) / 100;
+            var pillW = (w * 58) / 100;
+            var pillH = (h * 10) / 100;
             var pillX = (w - pillW) / 2;
-            var pillY = (h * 20) / 100;
+            var pillY = (h * 18) / 100;
             dc.setColor(col, Graphics.COLOR_TRANSPARENT);
             dc.fillRoundedRectangle(pillX, pillY, pillW, pillH, pillH / 2);
 
@@ -279,10 +318,16 @@ class JourneyView extends WatchUi.View {
             var badgePad = pillH / 2;
             _mq.drawInBox(dc, 2, pillX + badgePad, pillY + (pillH - badgeH) / 2, pillW - 2 * badgePad, badgeFont, badgeText, Graphics.TEXT_JUSTIFY_CENTER, w / 2);
 
-            var y = pillY + pillH + 10;
+            var titleY = pillY + pillH + 10;
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
             var destTitle = cleanDestLabel(toStop);
-            y += _mq.drawFit(dc, 3, y, [Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>, destTitle, 2) + 6;
+            var usedH = _mq.drawFit(dc, 3, titleY, [Graphics.FONT_SMALL, Graphics.FONT_TINY] as Array<Graphics.FontType>, destTitle, 2);
+
+            var divY = titleY + usedH + 10;
+            if (divY > (h * 50) / 100) { divY = (h * 50) / 100; }
+            dc.setColor(0x2A313D, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(1);
+            dc.drawLine(w / 2 - (w * 16) / 100, divY, w / 2 + (w * 16) / 100, divY);
 
             var detail = "";
             if (dep.length() > 0) {
@@ -296,17 +341,15 @@ class JourneyView extends WatchUi.View {
                 var sc = (stops as Array).size().toString() + " stops";
                 detail = (detail.length() > 0) ? (detail + " · " + sc) : sc;
             }
-            if (detail.length() > 0 && y < startTop - 8) {
-                dc.setColor(0x9AA0A6, Graphics.COLOR_TRANSPARENT);
-                _mq.drawFit(dc, 4, y, [Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail, 1);
+            var detY = divY + 10;
+            var detH = dc.getFontHeight(Graphics.FONT_XTINY);
+            if (detail.length() > 0 && detY + detH <= startTop - 14) {
+                dc.setColor(0xD2D6DC, Graphics.COLOR_TRANSPARENT);
+                _mq.drawFit(dc, 4, detY, [Graphics.FONT_XTINY] as Array<Graphics.FontType>, detail, 1);
             }
         }
 
         // Main action: generous Vektor Start pill (tap it or press Select)
-        var sW = (w * 52) / 100;
-        var sH = (h * 13) / 100;
-        _startTop = startTop;
-        _startBot = _startTop + sH;
         dc.setColor(0x2FD38F, Graphics.COLOR_TRANSPARENT);
         dc.fillRoundedRectangle((w - sW) / 2, _startTop, sW, sH, sH / 2);
         dc.setColor(0x0B1510, Graphics.COLOR_TRANSPARENT);
@@ -316,7 +359,7 @@ class JourneyView extends WatchUi.View {
         if (_statusMsg.length() > 0 || isOffline) {
             var foot = (_statusMsg.length() > 0) ? _statusMsg : "Offline";
             dc.setColor(isOffline ? 0xFDD663 : 0x9AA0A6, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(w / 2, (h * 86) / 100, Graphics.FONT_XTINY, foot, Graphics.TEXT_JUSTIFY_CENTER);
+            dc.drawText(w / 2, (h * 88) / 100, Graphics.FONT_XTINY, foot, Graphics.TEXT_JUSTIFY_CENTER);
         }
     }
 }
