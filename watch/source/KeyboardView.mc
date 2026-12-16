@@ -114,7 +114,7 @@ class SearchMenuDelegate extends WatchUi.Menu2InputDelegate {
             WatchUi.pushView(sv, new PlaceSaveDelegate(sv), WatchUi.SLIDE_LEFT);
             return;
         }
-        var rv = new RoutePickerView(_gps, r[1], r[0], "transit");
+        var rv = new RoutePickerView(_gps, r[1], r[0], "walk");
         WatchUi.pushView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
     }
 }
@@ -263,7 +263,7 @@ class KeyboardView extends WatchUi.View {
             WatchUi.switchToView(sv, new PlaceSaveDelegate(sv), WatchUi.SLIDE_LEFT);
             return;
         }
-        var rv = new RoutePickerView(_gps, query, label, "transit");
+        var rv = new RoutePickerView(_gps, query, label, "walk");
         // Replace the keyboard so Back from the results returns to the menu.
         WatchUi.switchToView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
     }

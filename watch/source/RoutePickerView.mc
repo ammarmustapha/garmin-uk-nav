@@ -98,12 +98,12 @@ class RoutePickerView extends WatchUi.View {
     // Change mode without fetching (the menu delegate switches back to us and
     // onShow() fetches); used from the options menu.
     function nextMode() as Void {
-        if (_mode.equals("transit")) {
-            _mode = "walk";
-        } else if (_mode.equals("walk")) {
+        if (_mode.equals("walk")) {
+            _mode = "transit";
+        } else if (_mode.equals("transit")) {
             _mode = "cycle";
         } else {
-            _mode = "transit";
+            _mode = "walk";
         }
         _opts = [] as Array<Dictionary>;
         _pushed = false;
@@ -163,12 +163,12 @@ class RoutePickerView extends WatchUi.View {
     }
 
     private function nextModeLabel() as String {
-        if (_mode.equals("transit")) {
-            return "walking";
-        } else if (_mode.equals("walk")) {
+        if (_mode.equals("walk")) {
+            return "transit";
+        } else if (_mode.equals("transit")) {
             return "cycling";
         }
-        return "transit";
+        return "walking";
     }
 
     private function showError(title as String, detail as String) as Void {

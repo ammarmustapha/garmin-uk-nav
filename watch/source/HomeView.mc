@@ -372,7 +372,7 @@ class HomeMenuDelegate extends WatchUi.Menu2InputDelegate {
             if (f["lat"] != null && f["lon"] != null) {
                 dest = (f["lat"] as Numeric).toDouble().format("%.5f") + "," + (f["lon"] as Numeric).toDouble().format("%.5f");
             }
-            var rv = new RoutePickerView(_gps, dest, label, "transit");
+            var rv = new RoutePickerView(_gps, dest, label, "walk");
             WatchUi.pushView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
             return;
         }

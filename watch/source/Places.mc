@@ -33,7 +33,7 @@ module Places {
     // Plan a trip to a saved place, exactly like tapping a favourite.
     function planTo(gps as GpsTracker, place as Dictionary, slot as String) as Void {
         var label = (place["n"] instanceof String) ? (place["n"] as String) : title(slot);
-        var rv = new RoutePickerView(gps, destination(place), label, "transit");
+        var rv = new RoutePickerView(gps, destination(place), label, "walk");
         WatchUi.pushView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
     }
 }

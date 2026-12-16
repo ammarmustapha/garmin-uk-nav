@@ -342,7 +342,13 @@ export async function renderTripMapTile(
     baseCanvas = baseCanvas.composite(fetched);
   }
 
-  let croppedPipeline = baseCanvas.extract({
+  // IMPORTANT: Flush composite to a buffer BEFORE extract()! In sharp/libvips,
+  // chaining .composite().extract() on one pipeline runs extract BEFORE composite,
+  // dropping the (originX, originY) crop offset and shifting the entire map off the route.
+  const gridRaw = await baseCanvas.ensureAlpha().raw().toBuffer();
+  const croppedPipeline = sharp(gridRaw, {
+    raw: { width: gridW, height: gridH, channels: 4 },
+  }).extract({
     left: Math.max(0, originX - txMin * 256),
     top: Math.max(0, originY - tyMin * 256),
     width: w,

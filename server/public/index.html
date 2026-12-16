@@ -777,7 +777,7 @@
         <img src="/icon-192.png" alt="Vektor" width="32" height="32" />
         <div>
           <h1>Vektor</h1>
-          <small>Send to Watch • <span id="appVer">v0.4.1</span></small>
+          <small>Send to Watch • <span id="appVer">v0.4.2</span></small>
         </div>
       </div>
       <button type="button" class="icon-btn" id="toggleKeyBtn">API Key</button>
@@ -839,11 +839,11 @@
         </div>
       </div>
       <div class="modes" role="group" aria-label="Travel mode">
-        <button type="button" class="mode-btn active" data-mode="transit">Transit</button>
-        <button type="button" class="mode-btn" data-mode="walk">Walk</button>
+        <button type="button" class="mode-btn active" data-mode="walk">Walk</button>
+        <button type="button" class="mode-btn" data-mode="transit">Transit</button>
         <button type="button" class="mode-btn" data-mode="cycle">Cycle</button>
       </div>
-      <div class="prefs" id="prefBar" role="group" aria-label="Route preference">
+      <div class="prefs hidden" id="prefBar" role="group" aria-label="Route preference">
         <button type="button" class="pref-btn active" data-pref="classic">Classic</button>
         <button type="button" class="pref-btn" data-pref="direct">Direct</button>
         <button type="button" class="pref-btn" data-pref="lesswalk">Walk Less</button>
@@ -923,7 +923,7 @@
     (() => {
       const KEY_STORAGE = 'uknav_api_key';
       const LATLON_RE = /^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
-      let mode = 'transit';
+      let mode = 'walk';
       let routePref = 'classic';
       let currentQueuedId = null;
       let deliveryTimer = null;

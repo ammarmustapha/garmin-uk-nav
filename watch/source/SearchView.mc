@@ -128,7 +128,7 @@ class SearchView extends WatchUi.View {
             WatchUi.switchToView(sv, new PlaceSaveDelegate(sv), WatchUi.SLIDE_LEFT);
             return;
         }
-        var rv = new RoutePickerView(_gps, _pending, _pending, "transit");
+        var rv = new RoutePickerView(_gps, _pending, _pending, "walk");
         // Replace this host view so Back from the results returns to the menu.
         WatchUi.switchToView(rv, new RoutePickerViewDelegate(rv), WatchUi.SLIDE_LEFT);
     }

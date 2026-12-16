@@ -198,7 +198,7 @@ export function createApp(deps: AppDeps = {}): CreatedApp {
 
   // --- Public health check ---
   app.get('/api/health', (c) => {
-    return c.json({ ok: true, service: 'vektor', version: '0.4.1', storage: store.backend });
+    return c.json({ ok: true, service: 'vektor', version: '0.4.2', storage: store.backend });
   });
 
   // --- Watch home screen (Budget <= 3 KB) ---
